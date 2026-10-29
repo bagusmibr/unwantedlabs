@@ -1,0 +1,62 @@
+.orbit {
+  position: absolute;
+  /* sejajar dengan kotak konten hero (padding atas/bawah .hero) */
+  inset: 140px 0 40px;
+  z-index: 0;
+  pointer-events: none;
+  animation: orbitIn 1.6s 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes orbitIn { from { opacity: 0; transform: scale(0.85); } to { opacity: 1; transform: none; } }
+
+/* Lintasan cincin tipis (elips) */
+.ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1240px;
+  height: 160px;
+  transform: translate(-50%, -50%);
+  border: 1px solid rgba(255,255,255,0.07);
+  border-radius: 50%;
+  mask-image: linear-gradient(90deg, #000, transparent 30%, transparent 70%, #000);
+  -webkit-mask-image: linear-gradient(90deg, #000, transparent 30%, transparent 70%, #000);
+}
+
+.orb {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 88px;
+  margin: -44px 0 0 -44px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  will-change: transform, opacity;
+  opacity: 0;
+}
+.icon {
+  width: 88px;
+  height: 88px;
+  filter: drop-shadow(0 10px 24px rgba(0,0,0,0.8)) drop-shadow(0 0 18px rgba(255,255,255,0.12));
+}
+.name {
+  font-size: 9px;
+  letter-spacing: 0.3em;
+  text-transform: uppercase;
+  color: #fff;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition: opacity 0.5s ease, transform 0.5s ease;
+}
+.orb[data-front="1"] .name { opacity: 0.75; transform: none; }
+
+/* HP: kolom teks memakai seluruh lebar, jadi orbit dipindah menjadi cincin
+   ringkas DI ATAS judul (ruangnya dibuat lewat padding hero). */
+@media (max-width: 700px) {
+  .orbit { inset: 84px 0 auto; height: 150px; }
+  .orb { width: 46px; margin: -23px 0 0 -23px; }
+  .icon { width: 46px; height: 46px; }
+  .name { display: none; }
+}

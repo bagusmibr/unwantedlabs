@@ -71,6 +71,7 @@ export default function Navbar() {
   const navLinks = [
     { href: "/", label: "Home" },
     { href: "/inspector", label: "Inspector" },
+    { href: "/boosting", label: "Boosting" },
     { href: "/status", label: "Status" },
   ];
 

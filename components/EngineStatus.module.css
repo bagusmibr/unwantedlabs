@@ -31,7 +31,6 @@
   border: 1px solid color-mix(in srgb, var(--tone, #fff) 35%, transparent);
   background: color-mix(in srgb, var(--tone, #fff) 7%, rgba(0,0,0,0.6));
   backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
   text-decoration: none;
   color: var(--ink);
   transition: border-color var(--transition), background var(--transition);

@@ -1,0 +1,37 @@
+.wrap { display: flex; flex-direction: column; gap: 18px; padding-top: 24px; }
+.empty { display: flex; align-items: center; gap: 10px; padding: 40px 0; font-size: 12px; color: var(--mute); }
+.linkBtn { background: none; border: 0; padding: 0; color: #fff; text-decoration: underline; cursor: pointer; font: inherit; }
+
+.bar {
+  position: sticky; top: 0; z-index: 5;
+  display: flex; justify-content: space-between; align-items: center; gap: 16px; flex-wrap: wrap;
+  padding: 16px 18px; border: 1px solid var(--line); background: rgba(0,0,0,0.9);
+  backdrop-filter: blur(10px);
+}
+.title { font-size: 13px; font-weight: 600; letter-spacing: 0.04em; }
+.sub { margin-top: 4px; font-size: 11px; color: var(--mute); }
+.barActions { display: flex; gap: 10px; }
+
+.section { border: 1px solid var(--line-soft); padding: 20px; display: flex; flex-direction: column; gap: 6px; }
+.secTitle { font-size: 10px; letter-spacing: 0.26em; text-transform: uppercase; color: var(--mute); margin-bottom: 8px; }
+.note { font-size: 11px; color: var(--faint); margin-top: 6px; }
+.warn { font-size: 11px; color: var(--warn); margin-top: 6px; }
+.contactGrid { display: grid; grid-template-columns: 1fr 2fr; gap: 12px; max-width: 640px; }
+
+.row { display: grid; grid-template-columns: minmax(150px, 1.4fr) repeat(3, minmax(70px, 1fr)); gap: 8px; align-items: center; }
+.pkgRow { grid-template-columns: minmax(120px, 1fr) minmax(120px, 1fr) repeat(3, minmax(64px, 0.7fr)) 32px; }
+.headRow span { font-size: 9px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--faint); padding-bottom: 4px; }
+.lbl { font-size: 12px; color: rgba(255,255,255,0.8); }
+.num { padding: 8px 10px; font-family: var(--mono); font-size: 12px; }
+
+.del { width: 32px; height: 32px; border: 1px solid var(--line); background: none; color: var(--mute); cursor: pointer; font-size: 16px; }
+.del:hover { border-color: #fff; color: #fff; }
+.add { align-self: flex-start; margin-top: 8px; background: none; border: 1px dashed var(--line); color: var(--mute); padding: 8px 14px; cursor: pointer; font-size: 11px; letter-spacing: 0.08em; }
+.add:hover { border-color: #fff; color: #fff; }
+
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+@media (max-width: 900px) {
+  .two { grid-template-columns: 1fr; }
+  .row { grid-template-columns: 1fr repeat(3, 1fr); }
+  .pkgRow { grid-template-columns: 1fr 1fr; }
+}

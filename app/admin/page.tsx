@@ -8,6 +8,7 @@ import { STATE_META, type EngineStatus } from "@/lib/engine-status";
 import { StatusDot, useEngineStatus } from "@/components/EngineStatus";
 import EnginePanel from "./engine-panel";
 import ContentPanel from "./content-panel";
+import BoostingPanel from "./boosting-panel";
 import SignupChart from "./signup-chart";
 import { motion } from "motion/react";
 import SplitText from "@/components/fx/SplitText";
@@ -44,7 +45,7 @@ function fmtDate(ts?: { _seconds: number } | null) {
 }
 
 export default function AdminPage() {
-  const [tab, setTab] = useState<"users" | "engine" | "content" | "pricing">("users");
+  const [tab, setTab] = useState<"users" | "engine" | "content" | "pricing" | "boosting">("users");
   // Status untuk kartu ringkasan. Setelah admin menyimpan di tab Engine, nilai
   // dari panel dipakai langsung supaya kartu tidak menunggu polling berikutnya.
   const { status: liveEngine } = useEngineStatus();
@@ -237,6 +238,7 @@ export default function AdminPage() {
             </button>
             <button type="button" className={`tab ${tab === "content" ? "active" : ""}`} onClick={() => setTab("content")}>Konten</button>
             <button type="button" className={`tab ${tab === "pricing" ? "active" : ""}`} onClick={() => setTab("pricing")}>Harga</button>
+            <button type="button" className={`tab ${tab === "boosting" ? "active" : ""}`} onClick={() => setTab("boosting")}>Boosting</button>
           </div>
 
           {/* Users tab */}
@@ -399,6 +401,9 @@ export default function AdminPage() {
 
           {/* Content tab */}
           {tab === "content" && <ContentPanel onToast={showToast} />}
+
+          {/* Boosting tab */}
+          {tab === "boosting" && <BoostingPanel onToast={showToast} />}
 
           {/* Pricing tab */}
           {tab === "pricing" && (
