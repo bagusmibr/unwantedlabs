@@ -5,6 +5,7 @@ import "./globals.css";
 import { LangProvider, type Lang } from "@/lib/lang";
 import { SITE_URL } from "@/lib/site";
 import FxRoot from "@/components/fx/FxRoot";
+import PlatformNotice from "@/components/PlatformNotice";
 
 // next/font menghosting Inter sendiri: tidak ada @import yang memblokir render
 // dan tidak ada kedipan ganti font.
@@ -64,7 +65,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
       <body>
         {/* Blok .bg-orbs / .orb sebelumnya ada di sini, tapi tidak ada satu pun
             aturan CSS-nya di proyek ini — empat div kosong tanpa efek apa pun. */}
-        <LangProvider initialLang={lang}>{children}</LangProvider>
+        <LangProvider initialLang={lang}>
+          {children}
+          <PlatformNotice />
+        </LangProvider>
         <FxRoot />
       </body>
     </html>

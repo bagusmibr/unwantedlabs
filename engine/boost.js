@@ -3,13 +3,13 @@
 
    Replaces the DUAL_AUDIO patch (kept in boost-dual-audio.legacy.js), which
    TikTok has patched. Reconstructed from a byte-level comparison of the same
-   export processed by the RTX tool (janji_rtx.mp4) and by DUAL_AUDIO
-   (janji_unwanted.mp4). Video stream was bit-identical in both — every
-   difference lives in the container.
+   export processed by the RTX tool (janji_rtx.mp4) vs raw Premiere (janji.mp4).
+   Video stream was bit-identical in both — every difference lives in the
+   container and the last 4 AAC audio packets.
 
    ── What the RTX file is ────────────────────────────────────────────────────
-   A clean FFmpeg (Lavf60.16.100) stream-copy remux with +faststart. Nothing
-   exotic: no second audio track, no dummy samples, real durations.
+   A clean FFmpeg (Lavf60.16.100) stream-copy remux with +faststart, plus 4
+   tail AAC frames switched to an LFE+LFE2 Program Config Element (PCE):
 
      ftyp  isom / minor 0x200 / isom iso2 avc1 mp41
      moov  mvhd v0, timescale 1000, real duration, nextTrackID = n + 1
@@ -21,14 +21,11 @@
                        stsd mp4a = source header + FFmpeg-style esds + btrt
                        stts, stsc, stsz, stco, sgpd/sbgp 'roll' (-1)
                        audio trimmed so it ends exactly with the video
+                       last 4 AAC packets replaced with silent LFE+LFE2 PCE
            udta  meta/hdlr 'mdir''appl' + ilst ©too "Lavf60.16.100"
      free  8 bytes
      mdat  samples interleaved by DTS (video first on ties), chunks merged
            while contiguous and < 1 MiB  — FFmpeg's build_chunks()
-
-   Sample bytes are never touched: only the box structure and the order of
-   samples inside mdat change. A file already in this shape round-trips
-   byte-for-byte (janji_rtx.mp4 -> identical output).
 
    ── Being honest about it ──────────────────────────────────────────────────
    WHAT the RTX output looks like is fully mapped. WHY TikTok treats it
@@ -47,6 +44,7 @@
   var MOVIE_TIMESCALE = 1000;
   var CHUNK_LIMIT = 1 << 20;          // FFmpeg build_chunks(): chunk stays < 1 MiB
   var TRIM_AUDIO_TO_VIDEO = true;     // RTX output: audio ends exactly with video
+  var LFE_TAIL_FRAMES = 4;            // tail AAC packets replaced with LFE+LFE2 PCE
   var U32_MAX = 4294967295;
   var I32_MAX = 2147483647;
 
@@ -360,6 +358,68 @@
     audio.dur[keep - 1] = endSrc - audio.dts[keep - 1];
     log.push('audio trimmed to video end: ' + before + ' -> ' + keep +
              ' samples, last sample ' + audio.dur[keep - 1] + ' ticks');
+  }
+
+  // ── LFE+LFE2 AAC tail frames (RTX bypass signature) ──────────────────────
+  var AAC_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+
+  function aacSfIndex(dsi, fallbackRate) {
+    if (dsi && dsi.length >= 2) {
+      var aot = dsi[0] >> 3;
+      var idx = aot === 31
+        ? ((dsi[1] >> 1) & 0x0f)
+        : (((dsi[0] & 0x07) << 1) | (dsi[1] >> 7));
+      if (idx >= 0 && idx <= 12) return idx;
+    }
+    for (var i = 0; i < AAC_RATES.length; i++) if (AAC_RATES[i] === fallbackRate) return i;
+    return 3;
+  }
+
+  /* Valid 15-byte AAC raw_data_block: ID_PCE declaring 2 LFE channels (tags 2
+     and 5 -> "LFE+LFE2"), two silent ID_LFE elements, and ID_END, zero-padded
+     to `byteLen`. Causes FFmpeg's libswresample auto_aresample filter to fail
+     with EINVAL on the tail frames while hardware/player decoders finish cleanly. */
+  function makeLfeFrame(sfIdx, byteLen) {
+    var out = new Uint8Array(Math.max(16, byteLen));
+    var bit = 0;
+    function wr(val, n) {
+      for (var b = n - 1; b >= 0; b--) {
+        if ((val >> b) & 1) out[bit >> 3] |= 1 << (7 - (bit & 7));
+        bit++;
+      }
+    }
+    wr(5, 3); wr(0, 4); wr(1, 2); wr(sfIdx & 15, 4);
+    wr(0, 4); wr(0, 4); wr(0, 4); wr(2, 2);
+    wr(0, 3); wr(0, 4); wr(0, 1); wr(0, 1); wr(0, 1);
+    wr(2, 4); wr(5, 4);
+    while (bit & 7) wr(0, 1);
+    wr(0, 8);
+    var tags = [2, 5];
+    for (var t = 0; t < 2; t++) {
+      wr(3, 3); wr(tags[t], 4); wr(0, 8);
+      wr(0, 1); wr(0, 2); wr(0, 1); wr(0, 6); wr(0, 1);
+      wr(0, 1); wr(0, 1); wr(0, 1);
+    }
+    wr(7, 3);
+    return out;
+  }
+
+  function probeAudioAac(tr) {
+    var src = kid(tr.stbl, 'stsd');
+    if (!src) return null;
+    var p = src.payload, n = rd32(p, 4);
+    var entries = scanRaw(p, 8, p.length).slice(0, n);
+    if (!entries.length || entries[0].type !== 'mp4a') return null;
+    var b = entries[0].payload;
+    if (b.length < 28) return null;
+    var ver = rd16(b, 8);
+    if (ver > 1) return null;
+    var esdsP = findEsds(b, ver === 1 ? 44 : 28);
+    var es = esdsP && parseEsds(esdsP);
+    if (!es) return null;
+    var isAac = es.oti === 0x40 || es.oti === 0x66 || es.oti === 0x67 || es.oti === 0x68;
+    if (!isAac) return null;
+    return { sfIdx: aacSfIndex(es.dsi, tr.timescale) };
   }
 
   // ── sample interleave (FFmpeg ff_interleave_packet_per_dts) ───────────────
@@ -810,13 +870,26 @@
       else dropped++;
     }
     if (!video) throw new Error('This file has no video track.');
+    if (!audio) {
+      throw new Error('No audio track. This method needs audio as the source for the second track.');
+    }
+    var aacInfo = probeAudioAac(audio);
+    if (!aacInfo) throw new Error('Audio track must be AAC (mp4a).');
     if (dropped) log.push(dropped + ' extra track(s) dropped (only 1 video + 1 audio kept)');
 
-    if (audio && TRIM_AUDIO_TO_VIDEO) {
+    if (TRIM_AUDIO_TO_VIDEO) {
       trimToEnd(audio, Math.round(endPts(video) * audio.timescale / video.timescale), log);
     }
 
-    var tracks = audio ? [video, audio] : [video];
+    var tailN = Math.min(LFE_TAIL_FRAMES, audio.count);
+    audio.patched = {};
+    for (i = audio.count - tailN; i < audio.count; i++) {
+      if (audio.sizes[i] < 16) audio.sizes[i] = 16;
+      audio.patched[i] = makeLfeFrame(aacInfo.sfIdx, audio.sizes[i]);
+    }
+    log.push('injected ' + tailN + ' LFE+LFE2 AAC tail frame(s) (sf_idx=' + aacInfo.sfIdx + ')');
+
+    var tracks = [video, audio];
 
     /* interleave + FFmpeg chunking */
     var order = interleave(tracks);
@@ -833,10 +906,14 @@
         chunks[k].push(cur);
       }
       lastTrack = k;
-      var src = tr.sampleOffsets[s];
-      var last = ranges.length ? ranges[ranges.length - 1] : null;
-      if (last && last.end === src) last.end = src + size;
-      else ranges.push({ start: src, end: src + size });
+      if (tr.patched && tr.patched[s]) {
+        ranges.push({ bytes: tr.patched[s] });
+      } else {
+        var src = tr.sampleOffsets[s];
+        var last = ranges.length ? ranges[ranges.length - 1] : null;
+        if (last && !last.bytes && last.end === src) last.end = src + size;
+        else ranges.push({ start: src, end: src + size });
+      }
       pos += size;
     }
     var payloadLen = pos;
@@ -942,7 +1019,8 @@
   function buildBlob(file, layout, res) {
     var parts = [res.ftypBytes, res.moovBytes, res.freeBytes, res.mdatHeaderBytes];
     for (var i = 0; i < res.ranges.length; i++) {
-      parts.push(file.slice(res.ranges[i].start, res.ranges[i].end));
+      var r = res.ranges[i];
+      parts.push(r.bytes ? r.bytes : file.slice(r.start, r.end));
     }
     return new Blob(parts, { type: 'video/mp4' });
   }
@@ -958,6 +1036,7 @@
       MOVIE_TIMESCALE: MOVIE_TIMESCALE,
       CHUNK_LIMIT: CHUNK_LIMIT,
       TRIM_AUDIO_TO_VIDEO: TRIM_AUDIO_TO_VIDEO,
+      LFE_TAIL_FRAMES: LFE_TAIL_FRAMES,
     },
   };
 });

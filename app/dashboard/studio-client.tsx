@@ -39,6 +39,7 @@ const ENGINE_ID: Record<string, string> = {
   "No tracks inside moov.": "Tidak ada track di dalam moov.",
   "No audio track. This method needs audio as the source for the second track.":
     "Video ini tidak punya audio. Engine membutuhkan video yang memiliki audio.",
+  "Audio track must be AAC (mp4a).": "Track audio harus berformat AAC (mp4a).",
   "The audio sample table (stbl) could not be read.": "Tabel sampel audio (stbl) tidak bisa dibaca.",
   "The audio sample table is incomplete.": "Tabel sampel audio tidak lengkap.",
   "The audio track has no samples.": "Track audio tidak punya sampel.",
@@ -146,7 +147,7 @@ export default function StudioClient({
   }, [hasAccess]);
 
   const deviceAllowed = pcStatus?.allowed === true;
-  const canPatch = deviceAllowed && engineReady && !!info && !processing;
+  const canPatch = deviceAllowed && engineReady && !!info?.hasAudio && !processing;
 
   async function handleFile(f: File) {
     if (!deviceAllowed || !engineReady) return;
@@ -161,7 +162,8 @@ export default function StudioClient({
       const parsed = window.ULMP4.parseInfo(ctx, f.size);
       setInfo(parsed);
       addLog(`${parsed.width}x${parsed.height} @ ${parsed.fps.toFixed(2)}fps — ${(f.size / 1048576).toFixed(1)} MB`, "ok");
-      if (parsed.audioTrakCount > 1) addLog(id ? "Terdeteksi hasil engine lama — akan dibersihkan ke format baru." : "Old-engine output detected — it will be cleaned to the new format.", "dim");
+      if (!parsed.hasAudio) addLog(id ? "Tidak ada audio track — tidak bisa di-patch." : "No audio track — cannot patch.", "err");
+      else if (parsed.audioTrakCount > 1) addLog(id ? "Terdeteksi hasil engine lama — akan dibersihkan ke format baru." : "Old-engine output detected — it will be cleaned to the new format.", "dim");
     } catch (e: unknown) {
       addLog(`${id ? "Gagal" : "Failed"}: ${engineMsg(e, id)}`, "err");
       setInfo(null);
@@ -425,15 +427,15 @@ export default function StudioClient({
               {info && (
                 <>
                   <div className={styles.infoChips}>
-                    {[
+                    {([
                       { k: id ? "Resolusi" : "Resolution", v: `${info.width}×${info.height}` },
                       { k: "Frame rate", v: `${info.fps.toFixed(2)} fps` },
-                      { k: "Audio", v: info.hasAudio ? (id ? "Ada" : "Yes") : (id ? "Tidak ada" : "None") },
+                      { k: "Audio", v: info.hasAudio ? (id ? "Ada" : "Yes") : (id ? "Tidak ada" : "None"), warn: !info.hasAudio },
                       { k: id ? "Ukuran" : "Size", v: `${(file!.size / 1048576).toFixed(1)} MB` },
-                    ].map((c, i) => (
+                    ] as Array<{ k: string; v: string; warn?: boolean }>).map((c, i) => (
                       <motion.div
                         key={c.k}
-                        className={styles.chip}
+                        className={`${styles.chip} ${c.warn ? styles.chipWarn : ""}`}
                         initial={{ opacity: 0, y: 10 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: i * 0.07, duration: 0.45, ease: [0.22, 1, 0.36, 1] }}

@@ -1,0 +1,232 @@
+/* Modal pemberitahuan platform — mengikuti bahasa desain monokrom tajam
+   UNWANTED LABS (border 1px, aksen garis atas + bilah kiri --warn, 0px radius).
+   Tidak pernah menyetel `display` langsung pada .dialog agar status tertutup
+   tetap dikelola oleh elemen <dialog> bawaan browser. */
+
+.dialog {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  width: min(540px, calc(100vw - 32px));
+  max-width: 100%;
+  max-height: calc(100dvh - 32px);
+}
+
+.dialog:modal {
+  overscroll-behavior: contain;
+  cursor: auto;
+}
+
+.dialog:modal a,
+.dialog:modal button {
+  cursor: pointer;
+}
+
+.dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(0, 0, 0, 0.82);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  animation: backdropIn 0.25s ease both;
+}
+
+.panel {
+  position: relative;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(10, 10, 10, 0.98) 38%),
+    #070707;
+  border: 1px solid var(--line);
+  padding: 28px 30px 26px;
+  box-shadow: 0 36px 90px -24px rgba(0, 0, 0, 0.95);
+  animation: panelIn 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Garis cahaya tipis di sisi atas — serasi dengan .card di globals.css */
+.panel::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -1px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+}
+
+/* Bilah aksen peringatan di tepi kiri — serasi dengan EngineStatusBanner */
+.panel::after {
+  content: '';
+  position: absolute;
+  left: -1px;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  background: var(--warn);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--warn) 75%, transparent);
+}
+
+.topRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 9px;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent),
+    0 0 12px color-mix(in srgb, var(--warn) 65%, transparent);
+  flex-shrink: 0;
+}
+
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.langToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  padding: 5px 10px;
+  transition: border-color var(--transition);
+}
+.langToggle:hover {
+  border-color: rgba(255, 255, 255, 0.4);
+}
+
+.langActive {
+  font-size: 8px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--ink);
+  font-weight: 600;
+}
+.langInactive {
+  font-size: 8px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.32);
+  font-weight: 400;
+}
+.langSep {
+  font-size: 8px;
+  color: rgba(255, 255, 255, 0.2);
+}
+
+.closeBtn {
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--mute);
+  font-size: 16px;
+  line-height: 1;
+  transition: color var(--transition), border-color var(--transition), background var(--transition);
+}
+.closeBtn:hover {
+  color: var(--ink);
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.title {
+  margin-top: 18px;
+  font-size: clamp(20px, 3vw, 24px);
+  font-weight: 300;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.rule {
+  height: 1px;
+  background: var(--line-soft);
+  margin: 18px 0;
+}
+
+.body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 13px;
+  line-height: 1.72;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.note {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-soft);
+  background: rgba(255, 255, 255, 0.02);
+  font-size: 11px;
+  line-height: 1.65;
+  color: var(--mute);
+}
+
+.actions {
+  margin-top: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.actions form {
+  display: inline-flex;
+}
+
+@keyframes panelIn {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes backdropIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (max-width: 480px) {
+  .panel {
+    padding: 22px 20px 20px;
+  }
+  .actions {
+    flex-direction: column-reverse;
+    align-items: stretch;
+  }
+  .actions form,
+  .actions a,
+  .actions button {
+    width: 100%;
+  }
+}
