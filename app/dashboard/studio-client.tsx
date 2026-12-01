@@ -373,7 +373,11 @@ export default function StudioClient({
                 <div className={styles.statusDot} />
                 <span className={styles.statusText}>{id ? "Akses Aktif" : "Access Active"}</span>
                 <span className={styles.statusSep}>·</span>
-                <span className={styles.statusText}>{pcStatus.deviceCount}/1 {id ? "PC Terdaftar" : "PC Registered"}</span>
+                <span className={styles.statusText}>
+                  {pcStatus.unlimited
+                    ? "Multi-PC (Admin)"
+                    : `${pcStatus.deviceCount}/1 ${id ? "PC Terdaftar" : "PC Registered"}`}
+                </span>
                 {!engineReady && !engineError && (
                   <>
                     <span className={styles.statusSep}>·</span>

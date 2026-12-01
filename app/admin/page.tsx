@@ -33,7 +33,11 @@ interface UserRow {
   /** Jumlah komputer berbeda yang ditolak karena kuota sudah penuh.
    *  Inilah sinyal akun dibagikan — "Jumlah PC" selalu maksimal 1. */
   attemptCount?: number;
+  unlimitedPc?: boolean;
 }
+
+const isExemptUser = (u: UserRow) =>
+  !!u.unlimitedPc || u.email?.trim().toLowerCase() === "sprshifted@gmail.com";
 function Toast({ msg, type, onClose }: { msg: string; type: "success" | "error"; onClose: () => void }) {
   useEffect(() => { const t = setTimeout(onClose, 3000); return () => clearTimeout(t); }, [onClose]);
   return <div className={`toast ${type === "error" ? "toast-error" : ""}`}>{msg}</div>;
@@ -130,6 +134,24 @@ export default function AdminPage() {
     setActionLoading(null);
   }
 
+  async function resetAllPC() {
+    if (!confirm("Reset perangkat untuk semua pengguna non-admin? Seluruh pelanggan yang sudah terdaftar PC-nya akan bisa login dari perangkat baru.")) return;
+    setActionLoading("__reset_all_pc__");
+    try {
+      const d = await fetch("/api/admin/reset-pc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ all: true }),
+      }).then((r) => r.json());
+      if (d.ok) {
+        const count = typeof d.resetCount === "number" ? ` (${d.resetCount} akun)` : "";
+        showToast(`Semua PC berhasil direset${count}.`, "success");
+        await loadUsers();
+      } else showToast("Gagal reset semua PC.", "error");
+    } catch { showToast("Error jaringan.", "error"); }
+    setActionLoading(null);
+  }
+
   async function savePricing() {
     setPricingLoading(true);
     try {
@@ -149,6 +171,9 @@ export default function AdminPage() {
   const totalMp4 = users.filter((u) => (u.access ?? NO_ACCESS).mp4).length;
   const totalAnalytics = users.filter((u) => (u.access ?? NO_ACCESS).analytics).length;
   const totalNone = users.filter((u) => !(u.access ?? NO_ACCESS).mp4 && !(u.access ?? NO_ACCESS).analytics).length;
+  const usersWithPcCount = users.filter(
+    (u) => !isExemptUser(u) && ((u.deviceCount ?? 0) > 0 || (u.attemptCount ?? 0) > 0)
+  ).length;
 
   if (isAdmin === false) {
     return (
@@ -170,7 +195,7 @@ export default function AdminPage() {
       <div className="toast-container">{toast && <Toast msg={toast.msg} type={toast.type} onClose={() => setToast(null)} />}</div>
 
       <main className={styles.main}>
-        <div className="wrap">
+        <div className={styles.adminWrap}>
           {/* Header */}
           <div className={`${styles.pageHeader} animate-in`}>
             <div className={styles.pageHeaderLeft}>
@@ -254,9 +279,20 @@ export default function AdminPage() {
                     </button>
                   ))}
                 </div>
+                <button
+                  type="button"
+                  className={styles.resetAllBtn}
+                  onClick={resetAllPC}
+                  disabled={loading || actionLoading === "__reset_all_pc__"}
+                  title="Reset perangkat semua akun pelanggan (kecuali admin)"
+                >
+                  {actionLoading === "__reset_all_pc__" ? <div className="spinner" style={{ width: 10, height: 10 }} /> : null}
+                  <span>Reset Semua PC</span>
+                  {usersWithPcCount > 0 && <span className={styles.resetAllCount}>{usersWithPcCount}</span>}
+                </button>
               </div>
 
-              <div className={styles.tableWrap} data-lenis-prevent>
+              <div className={styles.tableWrap} role="region" aria-label="Daftar pengguna" tabIndex={0} data-lenis-prevent>
                 {loading ? (
                   <div className={styles.tableLoading}>
                     <div className="spinner" style={{ width: 14, height: 14 }} />
@@ -265,130 +301,142 @@ export default function AdminPage() {
                 ) : filtered.length === 0 ? (
                   <div className={styles.emptyTable}>Tidak ada user ditemukan</div>
                 ) : (
-                  <table>
+                  <table className={styles.table}>
                     <thead>
                       <tr>
-                        <th>User</th>
+                        <th>Pengguna</th>
                         <th>Status</th>
                         <th>Bergabung</th>
-                        <th>Akses Diberikan</th>
+                        <th>Aktif Sejak</th>
                         <th>Perangkat / IP</th>
-                        <th>PC lain coba</th>
+                        <th>PC Ditolak</th>
                         <th>Aksi</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {filtered.map((u, ri) => (
-                        <motion.tr
-                          key={u.uid}
-                          initial={{ opacity: 0, y: 8 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          transition={{ delay: Math.min(ri, 15) * 0.03, duration: 0.4 }}
-                        >
-                          <td>
-                            <div className={styles.userCell}>
-                              <div className={styles.userAvatar}>{(u.name || u.email || "?")[0].toUpperCase()}</div>
-                              <div>
-                                <div className={styles.userName}>{u.name || "—"}</div>
-                                <div className={styles.userEmail}>{u.email}</div>
-                              </div>
-                            </div>
-                          </td>
-                          <td>
-                            <div style={{ display: "flex", flexDirection: "column", gap: 4, alignItems: "flex-start" }}>
-                              {(["mp4", "analytics"] as const).map((f) => (
-                                <span
-                                  key={f}
-                                  className={`${styles.statusBadge} ${(u.access ?? NO_ACCESS)[f] ? styles.statusBadgeActive : ""}`}
-                                  title={FEATURE_LABEL[f]}
-                                >
-                                  {f === "mp4" ? "MP4" : "ANALYTICS"}
-                                </span>
-                              ))}
-                            </div>
-                          </td>
-                          <td style={{ fontSize: 11, fontFamily: "ui-monospace, monospace" }}>{fmtDate(u.createdAt)}</td>
-                          <td style={{ fontSize: 11, fontFamily: "ui-monospace, monospace" }}>{fmtDate(u.accessGrantedAt)}</td>
-                          <td>
-                            {/* Device / IP Info */}
-                            {!u.devices || u.devices.length === 0 ? (
-                              <span style={{ fontSize: 10, color: "rgba(255,255,255,0.2)", letterSpacing: "0.1em" }}>Belum login</span>
-                            ) : (
-                              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                                {u.devices.map((dev, idx) => (
-                                  <div key={dev.id} style={{
-                                    padding: "6px 10px",
-                                    border: `1px solid ${u.devices!.length > 1 ? "rgba(255,100,100,0.3)" : "rgba(255,255,255,0.06)"}`,
-                                    background: u.devices!.length > 1 ? "rgba(255,50,50,0.04)" : "transparent",
-                                  }}>
-                                    <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-                                      {u.devices!.length > 1 && (
-                                        <span title="Multiple devices detected!" style={{ color: "rgba(255,100,100,0.9)", fontSize: 9, letterSpacing: "0.15em" }}>⚠</span>
-                                      )}
-                                      <span style={{ fontFamily: "ui-monospace, monospace", fontSize: 11, color: "rgba(255,255,255,0.7)", fontWeight: 500 }}>
-                                        {dev.ip}
-                                      </span>
-                                    </div>
-                                    <div style={{ fontSize: 9, color: "rgba(255,255,255,0.25)", marginTop: 2, letterSpacing: "0.08em" }}>
-                                      PC #{idx + 1} · Terakhir: {fmtDate(dev.lastSeen)}
-                                    </div>
+                      {filtered.map((u, ri) => {
+                        const exempt = isExemptUser(u);
+                        const hasPcData = (u.deviceCount ?? 0) > 0 || (u.attemptCount ?? 0) > 0;
+                        return (
+                          <motion.tr
+                            key={u.uid}
+                            initial={{ opacity: 0, y: 8 }}
+                            animate={{ opacity: 1, y: 0 }}
+                            transition={{ delay: Math.min(ri, 15) * 0.03, duration: 0.4 }}
+                          >
+                            <td>
+                              <div className={styles.userCell}>
+                                <div className={styles.userAvatar}>{(u.name || u.email || "?")[0].toUpperCase()}</div>
+                                <div className={styles.userInfo}>
+                                  <div className={styles.userNameRow}>
+                                    <span className={styles.userName} title={u.name || "—"}>{u.name || "—"}</span>
+                                    {exempt && <span className={styles.adminTag}>Admin</span>}
                                   </div>
-                                ))}
+                                  <div className={styles.userEmail} title={u.email}>{u.email}</div>
+                                </div>
                               </div>
-                            )}
-                          </td>
-                          <td>
-                            {/* Sinyal akun dibagikan: berapa komputer berbeda
-                                yang ditolak karena kuota sudah penuh. */}
-                            {u.attemptCount && u.attemptCount > 0 ? (
-                              <span
-                                title="Komputer berbeda yang ditolak karena kuota penuh"
-                                style={{
-                                  fontFamily: "ui-monospace, monospace",
-                                  fontSize: 12,
-                                  fontWeight: 600,
-                                  color: "rgba(255,120,120,0.95)",
-                                  border: "1px solid rgba(255,100,100,0.3)",
-                                  background: "rgba(255,50,50,0.06)",
-                                  padding: "3px 9px",
-                                }}
-                              >
-                                {u.attemptCount}
-                              </span>
-                            ) : (
-                              <span style={{ fontSize: 11, color: "rgba(255,255,255,0.2)" }}>—</span>
-                            )}
-                          </td>
-                          <td>
-                            <div className={styles.actionBtns}>
-                              {/* Satu tombol per produk — pelanggan bisa membeli
-                                  salah satu saja. */}
-                              {(["mp4", "analytics"] as const).map((f) => {
-                                const on = (u.access ?? NO_ACCESS)[f];
-                                const busy = actionLoading === `${u.uid}_${f}`;
-                                const short = f === "mp4" ? "MP4" : "Analytics";
-                                return (
+                            </td>
+                            <td>
+                              <div className={styles.statusCol}>
+                                {(["mp4", "analytics"] as const).map((f) => {
+                                  const active = (u.access ?? NO_ACCESS)[f];
+                                  return (
+                                    <span
+                                      key={f}
+                                      className={`${styles.statusBadge} ${active ? styles.statusBadgeActive : ""}`}
+                                      title={FEATURE_LABEL[f]}
+                                    >
+                                      <span className={styles.statusDot} aria-hidden="true" />
+                                      {f === "mp4" ? "MP4" : "ANALYTICS"}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                            <td className={styles.dateCell}>{fmtDate(u.createdAt)}</td>
+                            <td className={styles.dateCell}>{fmtDate(u.accessGrantedAt)}</td>
+                            <td>
+                              {exempt ? (
+                                <div className={styles.deviceCardExempt}>
+                                  <div className={styles.deviceExemptTitle}>Multi-PC · Bebas Perangkat</div>
+                                  <div className={styles.deviceMeta}>
+                                    {u.devices && u.devices.length > 0
+                                      ? `Terakhir: ${u.devices[0].ip}${u.devices.length > 1 ? ` · ${u.devices.length} PC` : ""}`
+                                      : "Tidak dibatasi 1 PC"}
+                                  </div>
+                                </div>
+                              ) : !u.devices || u.devices.length === 0 ? (
+                                <span className={styles.deviceEmpty}>Belum login</span>
+                              ) : (
+                                <div className={styles.deviceStack}>
+                                  {u.devices.map((dev, idx) => (
+                                    <div
+                                      key={dev.id}
+                                      className={`${styles.deviceCard} ${u.devices!.length > 1 ? styles.deviceCardWarn : ""}`}
+                                    >
+                                      <div className={styles.deviceIpRow}>
+                                        {u.devices!.length > 1 && (
+                                          <span title="Multiple devices detected!" className={styles.deviceWarnIcon}>⚠</span>
+                                        )}
+                                        <span className={styles.deviceIp}>{dev.ip}</span>
+                                      </div>
+                                      <div className={styles.deviceMeta}>
+                                        PC #{idx + 1} · {fmtDate(dev.lastSeen)}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                            <td>
+                              {!exempt && u.attemptCount && u.attemptCount > 0 ? (
+                                <span
+                                  title="Komputer berbeda yang ditolak karena kuota penuh"
+                                  className={styles.attemptBadge}
+                                >
+                                  {u.attemptCount}
+                                </span>
+                              ) : (
+                                <span className={styles.mutedDash}>—</span>
+                              )}
+                            </td>
+                            <td>
+                              <div className={styles.actionBtns}>
+                                {(["mp4", "analytics"] as const).map((f) => {
+                                  const on = (u.access ?? NO_ACCESS)[f];
+                                  const busy = actionLoading === `${u.uid}_${f}`;
+                                  const short = f === "mp4" ? "MP4" : "Analytics";
+                                  return (
+                                    <button
+                                      key={f}
+                                      type="button"
+                                      className={`${styles.actionBtn} ${on ? styles.actionBtnDanger : styles.actionBtnActive}`}
+                                      onClick={() => toggleAccess(u.uid, f, !on)}
+                                      disabled={busy}
+                                      title={`${on ? "Cabut" : "Aktifkan"} ${FEATURE_LABEL[f]}`}
+                                    >
+                                      {busy ? <div className="spinner" style={{ width: 10, height: 10 }} /> : null}
+                                      {on ? `Cabut ${short}` : `+ ${short}`}
+                                    </button>
+                                  );
+                                })}
+                                {!exempt && (
                                   <button
-                                    key={f}
                                     type="button"
-                                    className={`${styles.actionBtn} ${on ? styles.actionBtnDanger : styles.actionBtnActive}`}
-                                    onClick={() => toggleAccess(u.uid, f, !on)}
-                                    disabled={busy}
-                                    title={`${on ? "Cabut" : "Aktifkan"} ${FEATURE_LABEL[f]}`}
+                                    className={styles.actionBtn}
+                                    onClick={() => resetPC(u.uid)}
+                                    disabled={actionLoading === u.uid + "_pc" || !hasPcData}
+                                    title={hasPcData ? "Reset perangkat terdaftar untuk user ini" : "Belum ada perangkat terdaftar"}
                                   >
-                                    {busy ? <div className="spinner" style={{ width: 10, height: 10 }} /> : null}
-                                    {on ? `Cabut ${short}` : `Aktifkan ${short}`}
+                                    {actionLoading === u.uid + "_pc" ? <div className="spinner" style={{ width: 10, height: 10 }} /> : null}
+                                    Reset PC
                                   </button>
-                                );
-                              })}
-                              <button type="button" className={styles.actionBtn} onClick={() => resetPC(u.uid)} disabled={actionLoading === u.uid + "_pc"}>
-                                {actionLoading === u.uid + "_pc" ? <div className="spinner" style={{ width: 10, height: 10 }} /> : null}
-                                Reset PC
-                              </button>
-                            </div>
-                          </td>
-                        </motion.tr>
-                      ))}
+                                )}
+                              </div>
+                            </td>
+                          </motion.tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 )}

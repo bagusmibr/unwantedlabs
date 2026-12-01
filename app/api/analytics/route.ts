@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUser } from "@/lib/auth";
-import { getAdminDb } from "@/lib/firebase-admin";
+import { getAdminDb, isUnlimitedDevices } from "@/lib/firebase-admin";
 import { readAccess } from "@/lib/access";
 import { safeDocId } from "@/lib/rate-limit";
 import { consumeQuota, peekQuota, refundQuota, type QuotaState } from "@/lib/quota";
@@ -42,10 +42,12 @@ async function gate(req: NextRequest): Promise<Gate> {
       : Promise.resolve(null),
   ]);
 
+  const unlimitedPc = user.isAdmin || isUnlimitedDevices(user.email);
+
   if (!readAccess(userSnap.data()).analytics) {
     return { ok: false, res: NextResponse.json({ ok: false, error: "Akses TikTok Analytics belum aktif." }, { status: 403 }) };
   }
-  if (!deviceSnap || !deviceSnap.exists) {
+  if (!unlimitedPc && (!deviceSnap || !deviceSnap.exists)) {
     return { ok: false, res: NextResponse.json({ ok: false, error: "Perangkat ini tidak terdaftar untuk akun tersebut." }, { status: 403 }) };
   }
 

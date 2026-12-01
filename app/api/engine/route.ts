@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { readFileSync } from "fs";
 import path from "path";
 import { getSessionUser } from "@/lib/auth";
-import { getAdminDb } from "@/lib/firebase-admin";
+import { getAdminDb, isUnlimitedDevices } from "@/lib/firebase-admin";
 import { readAccess } from "@/lib/access";
 import { getEngineStatus } from "@/lib/engine-status-server";
 
@@ -59,8 +59,10 @@ export async function GET(req: NextRequest) {
   const user = await getSessionUser(req);
   if (!user) return deny(401, "Sesi tidak sah.");
 
+  const unlimitedPc = user.isAdmin || isUnlimitedDevices(user.email);
   const deviceId = req.cookies.get(DEVICE_COOKIE)?.value;
-  if (!deviceId || !/^[0-9a-f-]{36}$/i.test(deviceId)) {
+  const hasValidDeviceCookie = !!deviceId && /^[0-9a-f-]{36}$/i.test(deviceId);
+  if (!unlimitedPc && !hasValidDeviceCookie) {
     return deny(403, "Perangkat belum terdaftar.");
   }
 
@@ -70,7 +72,7 @@ export async function GET(req: NextRequest) {
 
     const [userSnap, deviceSnap, status] = await Promise.all([
       userRef.get(),
-      userRef.collection("devices").doc(deviceId).get(),
+      hasValidDeviceCookie ? userRef.collection("devices").doc(deviceId!).get() : Promise.resolve(null),
       // Selalu segar: sakelar "blokir engine" harus berlaku seketika.
       getEngineStatus({ fresh: true }),
     ]);
@@ -80,7 +82,7 @@ export async function GET(req: NextRequest) {
     if (!readAccess(userSnap.data()).mp4) {
       return deny(403, "Akses MP4 Optimizer belum aktif.");
     }
-    if (!deviceSnap.exists) {
+    if (!unlimitedPc && (!deviceSnap || !deviceSnap.exists)) {
       return deny(403, "Perangkat ini tidak terdaftar untuk akun tersebut.");
     }
 

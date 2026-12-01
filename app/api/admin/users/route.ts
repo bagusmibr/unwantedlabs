@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireAdmin } from "@/lib/auth";
-import { getAdminDb } from "@/lib/firebase-admin";
+import { getAdminDb, isUnlimitedDevices } from "@/lib/firebase-admin";
 import { readAccess } from "@/lib/access";
 
 interface DeviceSummary {
@@ -71,13 +71,16 @@ export async function GET(req: NextRequest) {
 
     const users: Array<Record<string, unknown> & { uid: string; createdAt?: unknown }> = rows.map((r) => {
       const summary = backfilled.get(r.uid);
-      const devices: DeviceSummary[] =
+      const rawDevices: DeviceSummary[] =
         summary?.devices ?? (Array.isArray(r.data.devices) ? (r.data.devices as DeviceSummary[]) : []);
+      const devices = [...rawDevices].sort((a, b) => tsToMillis(b.lastSeen) - tsToMillis(a.lastSeen));
+      const email = typeof r.data.email === "string" ? r.data.email : null;
       return {
         ...r.data,
         uid: r.uid,
         // Dihitung di server supaya panel tidak perlu tahu soal field lama.
         access: readAccess(r.data),
+        unlimitedPc: isUnlimitedDevices(email),
         devices,
         deviceCount: summary?.deviceCount ?? (typeof r.data.deviceCount === "number" ? r.data.deviceCount : devices.length),
         attemptCount: summary?.attemptCount ?? (typeof r.data.attemptCount === "number" ? r.data.attemptCount : 0),

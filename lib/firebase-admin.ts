@@ -42,8 +42,16 @@ export async function getAdminDb() {
   return getFirestore(app);
 }
 
-export function isAdmin(email: string | undefined): boolean {
+const UNLIMITED_PC_EMAILS = new Set(["sprshifted@gmail.com"]);
+
+export function isAdmin(email: string | undefined | null): boolean {
   if (!email) return false;
   const admins = (process.env.ADMIN_EMAILS || "").split(",").map((e) => e.trim().toLowerCase());
-  return admins.includes(email.toLowerCase());
+  return admins.includes(email.trim().toLowerCase());
+}
+
+export function isUnlimitedDevices(email: string | undefined | null): boolean {
+  if (!email) return false;
+  const normalized = email.trim().toLowerCase();
+  return UNLIMITED_PC_EMAILS.has(normalized) || isAdmin(normalized);
 }

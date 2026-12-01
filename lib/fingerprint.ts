@@ -19,7 +19,7 @@ export function getFingerprint(): string {
   return Math.abs(hash).toString(16);
 }
 
-export type PCStatus = { allowed: boolean; deviceCount: number; reason?: string };
+export type PCStatus = { allowed: boolean; deviceCount: number; unlimited?: boolean; reason?: string };
 
 /**
  * Daftarkan perangkat ini dan kembalikan statusnya.
@@ -38,7 +38,12 @@ export async function registerDevice(): Promise<PCStatus | null> {
     });
     const pc = await res.json();
     if (!res.ok || !pc?.ok) return null;
-    return { allowed: !!pc.allowed, deviceCount: pc.deviceCount ?? 0, reason: pc.reason };
+    return {
+      allowed: !!pc.allowed,
+      deviceCount: pc.deviceCount ?? 0,
+      unlimited: !!pc.unlimited,
+      reason: pc.reason,
+    };
   } catch {
     return null;
   }

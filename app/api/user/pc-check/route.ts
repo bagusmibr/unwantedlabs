@@ -1,12 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { getSessionUser } from "@/lib/auth";
-import { getAdminDb } from "@/lib/firebase-admin";
+import { getAdminDb, isUnlimitedDevices } from "@/lib/firebase-admin";
 
 const DEVICE_COOKIE = "ul_device";
 const MAX_DEVICES = 1;
 
 type UserRef = FirebaseFirestore.DocumentReference;
+
+function tsToMillis(v: unknown): number {
+  if (!v) return 0;
+  const t = v as { toMillis?: () => number; _seconds?: number };
+  if (typeof t.toMillis === "function") return t.toMillis();
+  if (typeof t._seconds === "number") return t._seconds * 1000;
+  return 0;
+}
 
 /**
  * Identitas perangkat diterbitkan SERVER (UUID acak di cookie httpOnly),
@@ -26,16 +34,18 @@ async function syncSummary(userRef: UserRef) {
     userRef.collection("deviceAttempts").get(),
   ]);
 
-  const devices = devSnap.docs.map((d) => {
-    const data = d.data();
-    return {
-      id: d.id,
-      ip: data.ip ?? "—",
-      userAgent: data.userAgent ?? "",
-      firstSeen: data.firstSeen ?? null,
-      lastSeen: data.lastSeen ?? null,
-    };
-  });
+  const devices = devSnap.docs
+    .map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        ip: data.ip ?? "—",
+        userAgent: data.userAgent ?? "",
+        firstSeen: data.firstSeen ?? null,
+        lastSeen: data.lastSeen ?? null,
+      };
+    })
+    .sort((a, b) => tsToMillis(b.lastSeen) - tsToMillis(a.lastSeen));
 
   await userRef.set(
     { deviceCount: devices.length, attemptCount: attSnap.size, devices },
@@ -70,6 +80,7 @@ export async function POST(req: NextRequest) {
 
     const existing = await devicesRef.get();
     const known = existing.docs.find((d) => d.id === deviceId);
+    const unlimited = user.isAdmin || isUnlimitedDevices(user.email);
 
     const respond = (payload: Record<string, unknown>) => {
       const res = NextResponse.json(payload);
@@ -82,6 +93,23 @@ export async function POST(req: NextRequest) {
       });
       return res;
     };
+
+    // Akun admin / bebas-perangkat boleh berpindah PC tanpa batas.
+    if (unlimited) {
+      const now = new Date();
+      const firstSeen = known ? (known.data().firstSeen ?? now) : now;
+      await devicesRef.doc(deviceId).set(
+        { userAgent, ip, fingerprint, firstSeen, lastSeen: now },
+        { merge: true }
+      );
+      await syncSummary(userRef);
+      return respond({
+        ok: true,
+        allowed: true,
+        unlimited: true,
+        deviceCount: known ? existing.size : existing.size + 1,
+      });
+    }
 
     // Perangkat yang sudah terdaftar → izinkan, perbarui jejaknya.
     if (known && !issuedNewId) {
