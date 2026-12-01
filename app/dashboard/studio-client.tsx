@@ -14,8 +14,8 @@ declare global {
     ULMP4: { loadMoov: (f: File) => Promise<unknown>; parseInfo: (ctx: unknown, size: number) => VideoInfo };
     ULBOOST: {
       loadLayout: (f: File) => Promise<unknown>;
-      build: (layout: unknown, buf: Uint8Array) => { log: string[]; newMoov: Uint8Array };
-      buildBlob: (f: File, layout: unknown, r: { newMoov: Uint8Array }) => Blob;
+      build: (layout: unknown, buf: Uint8Array) => { log: string[]; [k: string]: unknown };
+      buildBlob: (f: File, layout: unknown, r: Record<string, unknown>) => Blob;
     };
   }
 }
@@ -34,6 +34,7 @@ const ENGINE_ID: Record<string, string> = {
     "Kotak moov tidak ditemukan — ini bukan berkas MP4/MOV yang sah.",
   "The moov box is too large (over 256 MB).": "Kotak moov terlalu besar (lebih dari 256 MB).",
   "The moov box could not be read.": "Kotak moov tidak bisa dibaca.",
+  "The mvhd box could not be read.": "Kotak mvhd tidak bisa dibaca.",
   "This file has no video track.": "Berkas ini tidak punya track video.",
   "No tracks inside moov.": "Tidak ada track di dalam moov.",
   "No audio track. This method needs audio as the source for the second track.":
@@ -145,7 +146,7 @@ export default function StudioClient({
   }, [hasAccess]);
 
   const deviceAllowed = pcStatus?.allowed === true;
-  const canPatch = deviceAllowed && engineReady && !!info?.hasAudio && !processing;
+  const canPatch = deviceAllowed && engineReady && !!info && !processing;
 
   async function handleFile(f: File) {
     if (!deviceAllowed || !engineReady) return;
@@ -160,8 +161,7 @@ export default function StudioClient({
       const parsed = window.ULMP4.parseInfo(ctx, f.size);
       setInfo(parsed);
       addLog(`${parsed.width}x${parsed.height} @ ${parsed.fps.toFixed(2)}fps — ${(f.size / 1048576).toFixed(1)} MB`, "ok");
-      if (!parsed.hasAudio) addLog(id ? "Tidak ada audio track — tidak bisa di-patch." : "No audio track — cannot patch.", "err");
-      else if (parsed.audioTrakCount > 1) addLog(id ? "Sudah di-patch sebelumnya." : "Already patched.", "dim");
+      if (parsed.audioTrakCount > 1) addLog(id ? "Terdeteksi hasil engine lama — akan dibersihkan ke format baru." : "Old-engine output detected — it will be cleaned to the new format.", "dim");
     } catch (e: unknown) {
       addLog(`${id ? "Gagal" : "Failed"}: ${engineMsg(e, id)}`, "err");
       setInfo(null);
@@ -428,12 +428,12 @@ export default function StudioClient({
                     {[
                       { k: id ? "Resolusi" : "Resolution", v: `${info.width}×${info.height}` },
                       { k: "Frame rate", v: `${info.fps.toFixed(2)} fps` },
-                      { k: "Audio", v: info.hasAudio ? (id ? "Ada" : "Yes") : (id ? "Tidak ada" : "None"), warn: !info.hasAudio },
+                      { k: "Audio", v: info.hasAudio ? (id ? "Ada" : "Yes") : (id ? "Tidak ada" : "None") },
                       { k: id ? "Ukuran" : "Size", v: `${(file!.size / 1048576).toFixed(1)} MB` },
                     ].map((c, i) => (
                       <motion.div
                         key={c.k}
-                        className={`${styles.chip} ${c.warn ? styles.chipWarn : ""}`}
+                        className={styles.chip}
                         initial={{ opacity: 0, y: 10 }}
                         animate={{ opacity: 1, y: 0 }}
                         transition={{ delay: i * 0.07, duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
@@ -445,7 +445,7 @@ export default function StudioClient({
                     {info.audioTrakCount > 1 && (
                       <div className={`${styles.chip} ${styles.chipInfo}`}>
                         <span className={styles.chipK}>Status</span>
-                        <span className={styles.chipV}>{id ? "Sudah Di-patch" : "Already Patched"}</span>
+                        <span className={styles.chipV}>{id ? "Engine Lama" : "Old Engine"}</span>
                       </div>
                     )}
                   </div>

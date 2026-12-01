@@ -1,49 +1,38 @@
-/* UNWANTED LABS — DUAL_AUDIO patch (refined layout)
+/* UNWANTED LABS — RTX_REMUX engine
    Made by Bagus (Shifted) MIBR
 
-   Reconstructed from a byte-for-byte comparison between a raw file and the
-   same file after a third-party service processed it — a service whose output
-   demonstrably plays at 120 fps on TikTok. What is replicated is the
-   MECHANISM, not their code.
+   Replaces the DUAL_AUDIO patch (kept in boost-dual-audio.legacy.js), which
+   TikTok has patched. Reconstructed from a byte-level comparison of the same
+   export processed by the RTX tool (janji_rtx.mp4) and by DUAL_AUDIO
+   (janji_unwanted.mp4). Video stream was bit-identical in both — every
+   difference lives in the container.
 
-   ── Reference file dissected ───────────────────────────────────────────────
-   raw : ftyp | free | mdat | moov          moov v0, mvhd.duration = real
-   out : ftyp | moov | free | mdat          moov v1, mvhd.duration = unknown
+   ── What the RTX file is ────────────────────────────────────────────────────
+   A clean FFmpeg (Lavf60.16.100) stream-copy remux with +faststart. Nothing
+   exotic: no second audio track, no dummy samples, real durations.
 
-   Every difference below was measured on the pair, not guessed:
+     ftyp  isom / minor 0x200 / isom iso2 avc1 mp41
+     moov  mvhd v0, timescale 1000, real duration, nextTrackID = n + 1
+           trak video: tkhd flags 3, alt_group 0, elst [dur, media_time, 1.0]
+                       hdlr name copied + NUL, no minf/hdlr 'alis'
+                       stsd avc1 = source header + avcC + pasp + btrt
+                       stts, stss, (ctts), stsc, stsz, stco   — no sdtp
+           trak audio: tkhd flags 3, alt_group 1, volume 1.0
+                       stsd mp4a = source header + FFmpeg-style esds + btrt
+                       stts, stsc, stsz, stco, sgpd/sbgp 'roll' (-1)
+                       audio trimmed so it ends exactly with the video
+           udta  meta/hdlr 'mdir''appl' + ilst ©too "Lavf60.16.100"
+     free  8 bytes
+     mdat  samples interleaved by DTS (video first on ties), chunks merged
+           while contiguous and < 1 MiB  — FFmpeg's build_chunks()
 
-   1. `mdat` sample bytes copied through    -> zero re-encode, bit-identical
-   2. `moov` moved to the front             -> faststart, 8-byte `free` after it
-   3. `mvhd` upgraded to version 1 and its
-      duration written as 0xFFFF…FF         -> movie duration declared UNKNOWN
-   4. All creation/modification times zeroed (mvhd, tkhd, mdhd)
-   5. Video media timescale multiplied so it lands on 15360
-      (120 -> 15360, x128); stts deltas, ctts offsets, mdhd.duration and
-      elst.media_time scaled by the same factor -> same fps, canonical units
-   6. `edts`/`elst` KEPT on every track (the earlier patch deleted them)
-   7. A second audio track added: copy of the audio sample table, its own
-      `elst`, a distinct alternate_group, + 9x dummy samples of 1 tick
-   8. The audio payload is physically DUPLICATED at the tail of `mdat`, and
-      the dummy block lives INSIDE `mdat` (the earlier patch appended it
-      after `mdat`, which left a malformed top-level box)
-   9. Samples re-interleaved 1:1 per audio frame, the video pointer running
-      `max(ctts offset)` frames ahead of the audio clock
-  10. Original `udta`/`meta` replaced by a single iTunes-style `©too` tag
-
-   No video timing field is scaled unevenly anywhere — video keeps exactly its
-   original frame rate — so by construction this cannot produce slow motion.
+   Sample bytes are never touched: only the box structure and the order of
+   samples inside mdat change. A file already in this shape round-trips
+   byte-for-byte (janji_rtx.mp4 -> identical output).
 
    ── Being honest about it ──────────────────────────────────────────────────
-   WHAT changes is fully mapped and can be replicated exactly.
-   WHY it works is a hypothesis: an unknown movie duration plus this unusual
-   track structure most likely keeps TikTok's ingest off its aggressive
-   frame-rate normalisation path. That is server behaviour, and it can change
-   at any time without notice.
-
-   Known cosmetic deltas vs the reference (harmless, both files are valid):
-   - their muxer stretched the LAST audio sample by a few ticks; we don't.
-   - their chunk boundary lands one frame later at ~2 of 2564 chunks, where
-     the audio clock falls within 0.002 of a frame boundary.
+   WHAT the RTX output looks like is fully mapped. WHY TikTok treats it
+   differently from DUAL_AUDIO is server behaviour and can change at any time.
 */
 (function (root, factory) {
   var api = factory();
@@ -52,38 +41,41 @@
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
-  var CONTAINERS = { moov: 1, trak: 1, mdia: 1, minf: 1, stbl: 1, edts: 1 };
+  var CONTAINERS = { moov: 1, trak: 1, mdia: 1, minf: 1, stbl: 1, edts: 1, dinf: 1 };
 
-  var DUMMY_PATTERN = [0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00];
-  var DUMMY_SAMPLE_BYTES = 8;
-  var SAMPLE_MULTIPLIER = 10;      // new track sample count = 10x the original
-  var VIDEO_TIMESCALE_TARGET = 15360;
-  var TOOL_TAG = 'UNWANTED LABS DUAL_AUDIO';
+  var TOOL_TAG = 'Lavf60.16.100';
+  var MOVIE_TIMESCALE = 1000;
+  var CHUNK_LIMIT = 1 << 20;          // FFmpeg build_chunks(): chunk stays < 1 MiB
+  var TRIM_AUDIO_TO_VIDEO = true;     // RTX output: audio ends exactly with video
   var U32_MAX = 4294967295;
+  var I32_MAX = 2147483647;
 
   // ── byte helpers ───────────────────────────────────────────────────────────
   function type4(b, o) {
     return String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
   }
   function rd16(b, o) { return (b[o] << 8) | b[o + 1]; }
-  function wr16(b, o, v) { b[o] = (v >>> 8) & 255; b[o + 1] = v & 255; }
   function rd32(b, o) {
     return ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
   }
   function rd32s(b, o) {
     return (b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3];
   }
+  function wr16(b, o, v) { b[o] = (v >>> 8) & 255; b[o + 1] = v & 255; }
   function wr32(b, o, v) {
     b[o] = (v >>> 24) & 255; b[o + 1] = (v >>> 16) & 255;
     b[o + 2] = (v >>> 8) & 255; b[o + 3] = v & 255;
   }
-  function rd64(b, o) {
-    return rd32(b, o) * 4294967296 + rd32(b, o + 4);
-  }
+  function rd64(b, o) { return rd32(b, o) * 4294967296 + rd32(b, o + 4); }
+  function rd64s(b, o) { return rd32s(b, o) * 4294967296 + rd32(b, o + 4); }
   function wr64(b, o, v) {
+    if (v < 0) { // two's complement for small negatives (-1 media_time)
+      var hi = Math.floor(v / 4294967296);
+      wr32(b, o, hi >>> 0); wr32(b, o + 4, (v - hi * 4294967296) >>> 0);
+      return;
+    }
     wr32(b, o, Math.floor(v / 4294967296)); wr32(b, o + 4, v >>> 0);
   }
-  function fill(b, o, n, v) { for (var i = 0; i < n; i++) b[o + i] = v; }
   function utf8(s) {
     if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s);
     var out = [], i, c;
@@ -102,6 +94,8 @@
     for (i = 0; i < list.length; i++) { out.set(list[i], p); p += list[i].length; }
     return out;
   }
+  function bytes(arr) { return new Uint8Array(arr); }
+  function fourcc(s) { return bytes([s.charCodeAt(0), s.charCodeAt(1), s.charCodeAt(2), s.charCodeAt(3)]); }
 
   // ── box tree ───────────────────────────────────────────────────────────────
   /* node = { type, payload:Uint8Array }  or  { type, children:[node] } */
@@ -131,12 +125,9 @@
     }
     return 8 + n.payload.length;
   }
-
   function writeNode(n, out, pos) {
-    var size = nodeSize(n);
-    wr32(out, pos, size);
-    out[pos + 4] = n.type.charCodeAt(0) & 255; out[pos + 5] = n.type.charCodeAt(1) & 255;
-    out[pos + 6] = n.type.charCodeAt(2) & 255; out[pos + 7] = n.type.charCodeAt(3) & 255;
+    wr32(out, pos, nodeSize(n));
+    for (var k = 0; k < 4; k++) out[pos + 4 + k] = n.type.charCodeAt(k) & 255;
     var p = pos + 8;
     if (n.children) {
       for (var i = 0; i < n.children.length; i++) p = writeNode(n.children[i], out, p);
@@ -146,14 +137,14 @@
     }
     return p;
   }
-
   function serialize(n) {
     var out = new Uint8Array(nodeSize(n));
     writeNode(n, out, 0);
     return out;
   }
-
   function box(type, payload) { return { type: type, payload: payload }; }
+  function cbox(type, children) { return { type: type, children: children }; }
+  function rawBox(type, payload) { return serialize(box(type, payload)); }
 
   function kid(node, type) {
     if (!node || !node.children) return null;
@@ -170,41 +161,29 @@
     }
     return r;
   }
-  function cloneNode(n) {
-    if (n.children) {
-      var c = { type: n.type, children: [] };
-      for (var i = 0; i < n.children.length; i++) c.children.push(cloneNode(n.children[i]));
-      return c;
+
+  /* raw sibling boxes inside a byte range → [{type, start, end, payload}] */
+  function scanRaw(b, start, end) {
+    var out = [], pos = start;
+    while (pos + 8 <= end) {
+      var size = rd32(b, pos), hs = 8;
+      if (size === 1) { size = rd64(b, pos + 8); hs = 16; }
+      else if (size === 0) size = end - pos;
+      if (size < 8 || pos + size > end) break;
+      out.push({ type: type4(b, pos + 4), start: pos, end: pos + size, payload: b.subarray(pos + hs, pos + size) });
+      pos += size;
     }
-    return { type: n.type, payload: new Uint8Array(n.payload) };
-  }
-  function dropChild(node, type) {
-    if (!node.children) return false;
-    var before = node.children.length;
-    node.children = node.children.filter(function (c) { return c.type !== type; });
-    return node.children.length !== before;
+    return out;
   }
 
   // ── full-box field layouts ─────────────────────────────────────────────────
-  /* mvhd / mdhd share the same head shape: version, times, timescale, duration */
   function headLayout(p) {
-    if (p[0] === 1) {
-      return { v: 1, create: 4, timeW: 8, modify: 12, ts: 20, dur: 24, durW: 8, rest: 32 };
-    }
-    return { v: 0, create: 4, timeW: 4, modify: 8, ts: 12, dur: 16, durW: 4, rest: 20 };
+    if (p[0] === 1) return { ts: 20, dur: 24, durW: 8, rest: 32 };
+    return { ts: 12, dur: 16, durW: 4, rest: 20 };
   }
-  /* tkhd puts trackID between the times and the duration */
   function tkhdLayout(p) {
-    if (p[0] === 1) {
-      return { v: 1, create: 4, timeW: 8, modify: 12, id: 20, dur: 28, durW: 8, layer: 36, altGroup: 38, volume: 40 };
-    }
-    return { v: 0, create: 4, timeW: 4, modify: 8, id: 12, dur: 20, durW: 4, layer: 32, altGroup: 34, volume: 36 };
-  }
-  function readDur(p, lay) { return lay.durW === 8 ? rd64(p, lay.dur) : rd32(p, lay.dur); }
-  function writeDur(p, lay, v) { if (lay.durW === 8) wr64(p, lay.dur, v); else wr32(p, lay.dur, v); }
-  function zeroTimes(p, lay) {
-    fill(p, lay.create, lay.timeW, 0);
-    fill(p, lay.modify, lay.timeW, 0);
+    if (p[0] === 1) return { id: 20, dur: 28, durW: 8, matrix: 52, wh: 88 };
+    return { id: 12, dur: 20, durW: 4, matrix: 40, wh: 76 };
   }
 
   function stblOf(trak) {
@@ -213,17 +192,8 @@
     return kid(minf, 'stbl');
   }
   function handlerOf(trak) {
-    var mdia = kid(trak, 'mdia'); if (!mdia) return null;
-    var hdlr = kid(mdia, 'hdlr'); if (!hdlr) return null;
-    return type4(hdlr.payload, 8);
-  }
-  function trackId(trak) {
-    var tkhd = kid(trak, 'tkhd'); if (!tkhd) return 0;
-    return rd32(tkhd.payload, tkhdLayout(tkhd.payload).id);
-  }
-  function setTrackId(trak, id) {
-    var tkhd = kid(trak, 'tkhd');
-    if (tkhd) wr32(tkhd.payload, tkhdLayout(tkhd.payload).id, id);
+    var hdlr = kid(kid(trak, 'mdia'), 'hdlr');
+    return hdlr ? type4(hdlr.payload, 8) : null;
   }
   function chunkTableOf(stbl) {
     var n = kid(stbl, 'stco');
@@ -233,10 +203,8 @@
     return null;
   }
 
-  // ── reading one track's sample tables ──────────────────────────────────────
-  /* Everything is snapshotted into typed arrays here, BEFORE the moov is
-     mutated, so later edits can't invalidate the interleave plan. */
-  function readTrack(trak, index) {
+  // ── reading one track ──────────────────────────────────────────────────────
+  function readTrack(trak, index, srcMovieTs) {
     var stbl = stblOf(trak);
     if (!stbl) throw new Error('Track ' + (index + 1) + ' has no sample table (stbl).');
 
@@ -245,9 +213,12 @@
     if (!stsz || !stsc || !stts || !chunk) {
       throw new Error('Track ' + (index + 1) + ' has an incomplete sample table.');
     }
-
-    var mdhd = kid(kid(trak, 'mdia'), 'mdhd');
-    var mLay = mdhd ? headLayout(mdhd.payload) : null;
+    var mdia = kid(trak, 'mdia');
+    var mdhd = kid(mdia, 'mdhd');
+    if (!mdhd) throw new Error('Track ' + (index + 1) + ' has no mdhd.');
+    var mLay = headLayout(mdhd.payload);
+    var timescale = rd32(mdhd.payload, mLay.ts);
+    if (!timescale) throw new Error('Track ' + (index + 1) + ' has a zero timescale.');
 
     var fixed = rd32(stsz.payload, 4);
     var count = rd32(stsz.payload, 8);
@@ -261,13 +232,10 @@
     var nChunks = rd32(chunk.node.payload, 4);
     var chunkOff = new Float64Array(nChunks);
     for (i = 0; i < nChunks; i++) {
-      chunkOff[i] = chunk.big ? rd64(chunk.node.payload, 8 + i * 8)
-                              : rd32(chunk.node.payload, 8 + i * 4);
+      chunkOff[i] = chunk.big ? rd64(chunk.node.payload, 8 + i * 8) : rd32(chunk.node.payload, 8 + i * 4);
     }
 
-    /* expand stsc into per-chunk sample count + description index */
-    var spc = new Float64Array(nChunks);
-    var desc = new Float64Array(nChunks);
+    var spc = new Float64Array(nChunks), desc = new Float64Array(nChunks);
     var nSc = rd32(stsc.payload, 4);
     for (i = 0; i < nSc; i++) {
       var first = rd32(stsc.payload, 8 + i * 12);
@@ -277,67 +245,216 @@
       for (j = first; j < next && j <= nChunks; j++) { spc[j - 1] = per; desc[j - 1] = dIdx; }
     }
 
-    /* per-sample source offset + description index */
-    var sOff = new Float64Array(count);
-    var sDesc = new Float64Array(count);
+    var sOff = new Float64Array(count), sDesc = new Float64Array(count);
     var s = 0;
     for (i = 0; i < nChunks && s < count; i++) {
       var o = chunkOff[i];
-      for (j = 0; j < spc[i] && s < count; j++) {
-        sOff[s] = o; sDesc[s] = desc[i]; o += sizes[s]; s++;
-      }
+      for (j = 0; j < spc[i] && s < count; j++) { sOff[s] = o; sDesc[s] = desc[i]; o += sizes[s]; s++; }
     }
     if (s !== count) {
-      throw new Error('Track ' + (index + 1) + ': stsc/stco describe ' + s +
-                      ' samples but stsz declares ' + count + '.');
+      throw new Error('Track ' + (index + 1) + ': stsc/stco describe ' + s + ' samples but stsz declares ' + count + '.');
     }
 
-    /* decode time-to-sample */
-    var dts = new Float64Array(count);
-    var nTt = rd32(stts.payload, 4);
-    var t = 0; s = 0;
+    /* per-sample duration and decode time */
+    var dur = new Float64Array(count), dts = new Float64Array(count);
+    var nTt = rd32(stts.payload, 4), t = 0;
+    s = 0;
     for (i = 0; i < nTt; i++) {
-      var c = rd32(stts.payload, 8 + i * 8);
-      var d = rd32(stts.payload, 12 + i * 8);
-      for (j = 0; j < c && s < count; j++) { dts[s++] = t; t += d; }
+      var c = rd32(stts.payload, 8 + i * 8), d = rd32(stts.payload, 12 + i * 8);
+      for (j = 0; j < c && s < count; j++) { dts[s] = t; dur[s] = d; t += d; s++; }
     }
-    while (s < count) dts[s++] = t;
+    while (s < count) { dts[s] = t; dur[s] = 0; s++; }
 
-    /* reorder depth = largest composition offset, in media ticks */
+    /* composition offsets */
     var ctts = kid(stbl, 'ctts');
-    var lead = 0;
+    var cto = null;
     if (ctts) {
-      var nCt = rd32(ctts.payload, 4);
-      for (i = 0; i < nCt; i++) {
-        var off = ctts.payload[0] === 1 ? rd32s(ctts.payload, 12 + i * 8)
-                                        : rd32(ctts.payload, 12 + i * 8);
-        if (off > lead) lead = off;
+      cto = new Float64Array(count);
+      var nCt = rd32(ctts.payload, 4), sv = ctts.payload[0] === 1;
+      s = 0;
+      for (i = 0; i < nCt && s < count; i++) {
+        var cc = rd32(ctts.payload, 8 + i * 8);
+        var off = sv ? rd32s(ctts.payload, 12 + i * 8) : rd32(ctts.payload, 12 + i * 8);
+        for (j = 0; j < cc && s < count; j++) cto[s++] = off;
       }
     }
 
+    /* sync samples (null = every sample is sync) */
+    var stssNode = kid(stbl, 'stss'), sync = null;
+    if (stssNode) {
+      sync = new Uint8Array(count);
+      var nSs = rd32(stssNode.payload, 4);
+      for (i = 0; i < nSs; i++) {
+        var sn = rd32(stssNode.payload, 8 + i * 4);
+        if (sn >= 1 && sn <= count) sync[sn - 1] = 1;
+      }
+    }
+
+    /* disposable flags from sdtp (is_depended_on == 2) */
+    var sdtpNode = kid(stbl, 'sdtp'), disposable = null;
+    if (sdtpNode && sdtpNode.payload.length >= 4 + count) {
+      for (i = 0; i < count; i++) {
+        if ((sdtpNode.payload[4 + i] & 0x0c) === 0x08) {
+          if (!disposable) disposable = new Uint8Array(count);
+          disposable[i] = 1;
+        }
+      }
+    }
+
+    /* edit list: leading empty edits (delay) + first real edit's media_time */
+    var delayMovie = 0, mediaTime = 0;
+    var elst = kid(kid(trak, 'edts'), 'elst');
+    if (elst) {
+      var p = elst.payload, v1 = p[0] === 1, n = rd32(p, 4), stride = v1 ? 20 : 12;
+      for (i = 0; i < n; i++) {
+        var base = 8 + i * stride;
+        var seg = v1 ? rd64(p, base) : rd32(p, base);
+        var mt = v1 ? rd64s(p, base + 8) : rd32s(p, base + 4);
+        if (mt === -1) { delayMovie += seg; continue; }
+        mediaTime = mt;
+        break;
+      }
+    }
+
+    var tkhd = kid(trak, 'tkhd');
     return {
       trak: trak, stbl: stbl, index: index,
       handler: handlerOf(trak),
-      timescale: mLay ? rd32(mdhd.payload, mLay.ts) : 0,
-      mdhd: mdhd, mdhdLay: mLay,
+      tkhd: tkhd, mdhd: mdhd, mdia: mdia,
+      timescale: timescale,
       count: count, sizes: sizes, sampleOffsets: sOff, sampleDesc: sDesc,
-      chunkCount: nChunks, chunkOffsets: chunkOff, spc: spc, desc: desc,
-      dts: dts, lead: lead, big: chunk.big,
-      totalBytes: (function () { var n = 0; for (var k = 0; k < count; k++) n += sizes[k]; return n; })(),
-      newChunkOffsets: [], newSpc: [], newDesc: []
+      dur: dur, dts: dts, cto: cto, sync: sync, disposable: disposable,
+      mediaTime: mediaTime,
+      delayMedia: srcMovieTs ? Math.round(delayMovie * timescale / srcMovieTs) : 0,
+      srcBytes: sum(sizes, count),
+      srcDuration: t
     };
   }
 
+  function sum(arr, n) { var s = 0; for (var i = 0; i < n; i++) s += arr[i]; return s; }
+
+  /* FFmpeg's demuxer timeline: dts shifted by the edit list. */
+  function startDts(tr) { return tr.delayMedia - tr.mediaTime; }
+  function startCts(tr) { return tr.cto ? tr.cto[0] : 0; }
+  /* end_pts in the demuxed timeline */
+  function endPts(tr) {
+    var max = 0, i;
+    for (i = 0; i < tr.count; i++) {
+      var e = tr.dts[i] + (tr.cto ? tr.cto[i] : 0) + tr.dur[i];
+      if (e > max) max = e;
+    }
+    return max + startDts(tr);
+  }
+
+  // ── audio trim (RTX: audio ends exactly where the video ends) ─────────────
+  function trimToEnd(audio, endDemux, log) {
+    var endSrc = endDemux - startDts(audio);          // back to source dts ticks
+    if (endSrc <= 0) return;
+    var total = audio.dts[audio.count - 1] + audio.dur[audio.count - 1];
+    if (total <= endSrc) return;                      // audio not longer — leave it
+    var keep = 0;
+    while (keep < audio.count && audio.dts[keep] < endSrc) keep++;
+    if (keep === 0) return;
+    var before = audio.count;
+    audio.count = keep;
+    audio.dur[keep - 1] = endSrc - audio.dts[keep - 1];
+    log.push('audio trimmed to video end: ' + before + ' -> ' + keep +
+             ' samples, last sample ' + audio.dur[keep - 1] + ' ticks');
+  }
+
+  // ── sample interleave (FFmpeg ff_interleave_packet_per_dts) ───────────────
+  /* Global DTS order across tracks; equal timestamps go to the lower stream
+     index (video first). Comparison is exact: a/ta vs b/tb → a*tb vs b*ta. */
+  function interleave(tracks) {
+    var idx = tracks.map(function () { return 0; });
+    var order = [];
+    for (;;) {
+      var best = -1, bn = 0, bts = 1;
+      for (var k = 0; k < tracks.length; k++) {
+        var tr = tracks[k];
+        if (idx[k] >= tr.count) continue;
+        var n = tr.dts[idx[k]] + startDts(tr);
+        if (best < 0 || n * bts < bn * tr.timescale) { best = k; bn = n; bts = tr.timescale; }
+      }
+      if (best < 0) break;
+      order.push(best, idx[best]);
+      idx[best]++;
+    }
+    return order;   // flat [trackIdx, sampleIdx, ...]
+  }
+
   // ── table writers ──────────────────────────────────────────────────────────
-  function writeStsc(spc, desc) {
+  function fullHeader(len, version, flags) {
+    var p = new Uint8Array(len);
+    p[0] = version || 0;
+    p[1] = (flags >>> 16) & 255; p[2] = (flags >>> 8) & 255; p[3] = flags & 255;
+    return p;
+  }
+
+  function writeStts(dur, count) {
+    var runs = [], i;
+    for (i = 0; i < count; i++) {
+      var last = runs.length ? runs[runs.length - 1] : null;
+      if (last && last.d === dur[i]) last.n++;
+      else runs.push({ n: 1, d: dur[i] });
+    }
+    var p = fullHeader(8 + runs.length * 8);
+    wr32(p, 4, runs.length);
+    for (i = 0; i < runs.length; i++) { wr32(p, 8 + i * 8, runs[i].n); wr32(p, 12 + i * 8, runs[i].d); }
+    return p;
+  }
+  function writeCtts(cto, count) {
+    var runs = [], i, neg = false;
+    for (i = 0; i < count; i++) {
+      if (cto[i] < 0) neg = true;
+      var last = runs.length ? runs[runs.length - 1] : null;
+      if (last && last.o === cto[i]) last.n++;
+      else runs.push({ n: 1, o: cto[i] });
+    }
+    var p = fullHeader(8 + runs.length * 8, neg ? 1 : 0);
+    wr32(p, 4, runs.length);
+    for (i = 0; i < runs.length; i++) { wr32(p, 8 + i * 8, runs[i].n); wr32(p, 12 + i * 8, runs[i].o >>> 0); }
+    return p;
+  }
+  function writeStss(sync, count) {
+    var list = [], i;
+    for (i = 0; i < count; i++) if (sync[i]) list.push(i + 1);
+    var p = fullHeader(8 + list.length * 4);
+    wr32(p, 4, list.length);
+    for (i = 0; i < list.length; i++) wr32(p, 8 + i * 4, list[i]);
+    return p;
+  }
+  function writeSdtp(tr) {
+    var p = fullHeader(4 + tr.count);
+    for (var i = 0; i < tr.count; i++) {
+      var dependent = (!tr.sync || tr.sync[i]) ? 2 : 1;
+      var reference = tr.disposable && tr.disposable[i] ? 2 : 0;
+      p[4 + i] = (dependent << 4) | (reference << 2);
+    }
+    return p;
+  }
+  function writeStsz(sizes, count) {
+    var same = true, i;
+    for (i = 1; i < count; i++) if (sizes[i] !== sizes[0]) { same = false; break; }
+    if (same) {
+      var q = fullHeader(12);
+      wr32(q, 4, sizes[0]); wr32(q, 8, count);
+      return q;
+    }
+    var p = fullHeader(12 + count * 4);
+    wr32(p, 8, count);
+    for (i = 0; i < count; i++) wr32(p, 12 + i * 4, sizes[i]);
+    return p;
+  }
+  function writeStsc(chunks) {
     var entries = [], i;
-    for (i = 0; i < spc.length; i++) {
+    for (i = 0; i < chunks.length; i++) {
       var last = entries.length ? entries[entries.length - 1] : null;
-      if (!last || last.n !== spc[i] || last.d !== desc[i]) {
-        entries.push({ first: i + 1, n: spc[i], d: desc[i] });
+      if (!last || last.n !== chunks[i].n || last.d !== chunks[i].d) {
+        entries.push({ first: i + 1, n: chunks[i].n, d: chunks[i].d });
       }
     }
-    var p = new Uint8Array(8 + entries.length * 12);
+    var p = fullHeader(8 + entries.length * 12);
     wr32(p, 4, entries.length);
     for (i = 0; i < entries.length; i++) {
       wr32(p, 8 + i * 12, entries[i].first);
@@ -346,168 +463,330 @@
     }
     return p;
   }
-  function writeStco(offsets, base, big) {
+  function writeStco(chunks, base, big) {
     var w = big ? 8 : 4;
-    var p = new Uint8Array(8 + offsets.length * w);
-    wr32(p, 4, offsets.length);
-    for (var i = 0; i < offsets.length; i++) {
-      if (big) wr64(p, 8 + i * 8, base + offsets[i]);
-      else wr32(p, 8 + i * 4, base + offsets[i]);
+    var p = fullHeader(8 + chunks.length * w);
+    wr32(p, 4, chunks.length);
+    for (var i = 0; i < chunks.length; i++) {
+      if (big) wr64(p, 8 + i * 8, base + chunks[i].pos);
+      else wr32(p, 8 + i * 4, base + chunks[i].pos);
     }
     return p;
   }
-  /* Replace a track's chunk table, switching stco <-> co64 when needed. */
-  function applyChunkTable(track, base, big) {
-    var ct = chunkTableOf(track.stbl);
-    ct.node.type = big ? 'co64' : 'stco';
-    ct.node.payload = writeStco(track.newChunkOffsets, base, big);
-    kid(track.stbl, 'stsc').payload = writeStsc(track.newSpc, track.newDesc);
+  /* AAC pre-roll: every sample has roll_distance -1 (FFmpeg
+     mov_preroll_write_stbl_atoms) */
+  function writeRoll(count) {
+    var sgpd = fullHeader(18, 1);
+    sgpd.set(fourcc('roll'), 4);
+    wr32(sgpd, 8, 2);               // default_length
+    wr32(sgpd, 12, 1);              // entry_count
+    wr16(sgpd, 16, 0xffff);         // roll_distance = -1
+    var sbgp = fullHeader(20, 0);
+    sbgp.set(fourcc('roll'), 4);
+    wr32(sbgp, 8, 1);
+    wr32(sbgp, 12, count);
+    wr32(sbgp, 16, 1);
+    return [box('sgpd', sgpd), box('sbgp', sbgp)];
   }
 
-  // ── video timescale rescale ────────────────────────────────────────────────
-  /* Multiplies the media timebase by an integer factor. Frame rate is
-     unchanged because every duration in that timebase is scaled too. */
-  function rescaleMedia(track, factor, log) {
-    if (factor < 2) return 0;
-    var mdhd = track.mdhd, lay = track.mdhdLay;
-    if (!mdhd || !lay) return 0;
+  // ── bitrates (FFmpeg calculate_mpeg4_bit_rates) ───────────────────────────
+  function bitRates(tr) {
+    var bytesOut = sum(tr.sizes, tr.count);
+    var duration = sum(tr.dur, tr.count);
+    var avg = duration ? Math.floor(bytesOut * 8 * tr.timescale / duration) : 0;
+    /* stream-copy: par->bit_rate is the demuxer's estimate of the source */
+    var par = tr.srcDuration ? Math.floor(tr.srcBytes * 8 * tr.timescale / tr.srcDuration) : 0;
+    return { avg: avg, max: Math.max(avg, par), buffer: 0 };
+  }
+  function btrtBox(br) {
+    var p = new Uint8Array(12);
+    wr32(p, 0, br.buffer); wr32(p, 4, br.max); wr32(p, 8, br.avg);
+    return box('btrt', p);
+  }
 
-    var stts = kid(track.stbl, 'stts');
-    var ctts = kid(track.stbl, 'ctts');
-    var i, n;
+  // ── sample descriptions ────────────────────────────────────────────────────
+  var VIDEO_ORDER = ['avcC', 'hvcC', 'av1C', 'vpcC', 'dvcC', 'dvvC', 'colr', 'clli', 'mdcv'];
 
-    /* refuse the rescale rather than overflow a 32-bit field */
-    var newTs = track.timescale * factor;
-    var newDur = readDur(mdhd.payload, lay) * factor;
-    if (newTs > U32_MAX || (lay.durW === 4 && newDur > U32_MAX)) return 0;
-    n = rd32(stts.payload, 4);
-    for (i = 0; i < n; i++) {
-      if (rd32(stts.payload, 12 + i * 8) * factor > U32_MAX) return 0;
-    }
-
-    wr32(mdhd.payload, lay.ts, newTs);
-    writeDur(mdhd.payload, lay, newDur);
-    for (i = 0; i < n; i++) {
-      wr32(stts.payload, 12 + i * 8, rd32(stts.payload, 12 + i * 8) * factor);
-    }
-    if (ctts) {
-      n = rd32(ctts.payload, 4);
-      for (i = 0; i < n; i++) {
-        var o = ctts.payload[0] === 1 ? rd32s(ctts.payload, 12 + i * 8)
-                                      : rd32(ctts.payload, 12 + i * 8);
-        wr32(ctts.payload, 12 + i * 8, o * factor);
+  function rebuildVideoEntry(entry, br) {
+    var b = entry.payload;               // starts at SampleEntry reserved
+    if (b.length < 78) return entry;
+    var head = new Uint8Array(b.subarray(0, 78));
+    fill0(head, 8, 8);                   // version, revision, vendor
+    fill0(head, 16, 8);                  // temporal / spatial quality
+    var children = scanRaw(b, 78, b.length);
+    var parts = [head], pasp = null, i, k;
+    for (k = 0; k < VIDEO_ORDER.length; k++) {
+      for (i = 0; i < children.length; i++) {
+        if (children[i].type === VIDEO_ORDER[k]) parts.push(b.subarray(children[i].start, children[i].end));
       }
     }
-    /* elst.media_time is in media ticks; segment_duration is not */
-    scaleElstMediaTime(track.trak, factor);
-
-    log.push(track.handler + ' timescale ' + track.timescale + ' -> ' + newTs +
-             ' (x' + factor + '); frame rate unchanged');
-    track.timescale = newTs;
-    return factor;
-  }
-
-  /* elst geometry: entry stride and the field offsets inside one entry */
-  function elstGeom(p) {
-    return p[0] === 1
-      ? { stride: 20, seg: 0, segW: 8, media: 8, mediaW: 8 }
-      : { stride: 12, seg: 0, segW: 4, media: 4, mediaW: 4 };
-  }
-  /* media_time of -1 marks an empty edit (a pure delay) — never a real time */
-  function isEmptyEdit(p, o, w) {
-    for (var i = 0; i < w; i++) if (p[o + i] !== 0xff) return false;
-    return true;
-  }
-
-  function scaleElstMediaTime(trak, factor) {
-    var edts = kid(trak, 'edts'); if (!edts) return;
-    var elst = kid(edts, 'elst'); if (!elst) return;
-    var p = elst.payload, n = rd32(p, 4), g = elstGeom(p), i;
-    for (i = 0; i < n; i++) {
-      var o = 8 + i * g.stride + g.media;
-      if (isEmptyEdit(p, o, g.mediaW)) continue;
-      if (g.mediaW === 8) wr64(p, o, rd64(p, o) * factor);
-      else wr32(p, o, rd32s(p, o) * factor);
+    for (i = 0; i < children.length; i++) if (children[i].type === 'pasp') pasp = children[i].payload;
+    if (!pasp || pasp.length < 8 || !rd32(pasp, 0) || !rd32(pasp, 4)) {
+      pasp = new Uint8Array(8); wr32(pasp, 0, 1); wr32(pasp, 4, 1);
     }
+    parts.push(rawBox('pasp', pasp.subarray(0, 8)));
+    parts.push(serialize(btrtBox(br)));
+    return { type: entry.type, payload: concat(parts) };
   }
+  function fill0(b, o, n) { for (var i = 0; i < n; i++) b[o + i] = 0; }
 
-  /* Retime a cloned track's edit list for its new, longer media duration.
-     Empty edits are left alone — their segment_duration is an A/V delay, not
-     a span of media, so stretching one would desync the track. */
-  function retimeElst(trak, mediaDuration, mediaTimescale, movieTimescale) {
-    var edts = kid(trak, 'edts'); if (!edts) return;
-    var elst = kid(edts, 'elst'); if (!elst) return;
-    var p = elst.payload, n = rd32(p, 4), g = elstGeom(p), i;
-    for (i = 0; i < n; i++) {
-      var base = 8 + i * g.stride;
-      if (isEmptyEdit(p, base + g.media, g.mediaW)) continue;
-      var mediaTime = g.mediaW === 8 ? rd64(p, base + g.media) : rd32s(p, base + g.media);
-      if (mediaTime < 0) mediaTime = 0;
-      var seg = Math.ceil((mediaDuration - mediaTime) * movieTimescale / mediaTimescale);
-      if (seg < 0) seg = 0;
-      if (g.segW === 8) wr64(p, base + g.seg, seg); else wr32(p, base + g.seg, seg);
-      return;                       // only the first real edit covers the tail
+  /* Descriptor reader for an esds payload → { oti, dsi } */
+  function parseEsds(p) {
+    var pos = 4;
+    function descr() {
+      if (pos >= p.length) return null;
+      var tag = p[pos++], len = 0, k = 0, c;
+      do {
+        if (pos >= p.length) return null;
+        c = p[pos++]; len = (len << 7) | (c & 0x7f); k++;
+      } while ((c & 0x80) && k < 4);
+      return { tag: tag, len: len, start: pos };
     }
+    var es = descr();
+    if (!es || es.tag !== 3 || pos + 3 > p.length) return null;
+    pos += 2;
+    var flags = p[pos++];
+    if (flags & 0x80) pos += 2;
+    if (flags & 0x40) { if (pos >= p.length) return null; pos += 1 + p[pos]; }
+    if (flags & 0x20) pos += 2;
+    if (pos > p.length) return null;
+    var dc = descr();
+    if (!dc || dc.tag !== 4 || dc.len < 13 || dc.start + dc.len > p.length) return null;
+    var oti = p[dc.start];
+    pos = dc.start + 13;
+    var dsi = null;
+    if (pos < dc.start + dc.len) {
+      var ds = descr();
+      if (ds && ds.tag === 5 && ds.start + ds.len <= p.length) dsi = p.subarray(ds.start, ds.start + ds.len);
+    }
+    return { oti: oti, dsi: dsi };
+  }
+  function putDescr(tag, body) {
+    var size = body.length;
+    var h = bytes([tag, ((size >> 21) & 0x7f) | 0x80, ((size >> 14) & 0x7f) | 0x80, ((size >> 7) & 0x7f) | 0x80, size & 0x7f]);
+    return concat([h, body]);
+  }
+  /* FFmpeg mov_write_esds_tag */
+  function buildEsds(trackId, oti, dsi, br) {
+    var dcBody = new Uint8Array(13);
+    dcBody[0] = oti;
+    dcBody[1] = 0x15;                      // AudioStream << 2 | 1
+    dcBody[2] = (br.buffer >> 16) & 255; dcBody[3] = (br.buffer >> 8) & 255; dcBody[4] = br.buffer & 255;
+    wr32(dcBody, 5, br.max);
+    wr32(dcBody, 9, br.avg);
+    var dc = putDescr(0x04, dsi ? concat([dcBody, putDescr(0x05, dsi)]) : dcBody);
+    var esHead = new Uint8Array(3);
+    wr16(esHead, 0, trackId);
+    var es = putDescr(0x03, concat([esHead, dc, putDescr(0x06, bytes([0x02]))]));
+    return box('esds', concat([new Uint8Array(4), es]));
   }
 
-  // ── mvhd: version 1 with an unknown duration ──────────────────────────────
-  function mvhdToV1(p) {
-    if (p[0] === 1) return p;
-    var out = new Uint8Array(p.length + 12);
-    out[0] = 1; out[1] = p[1]; out[2] = p[2]; out[3] = p[3];
-    /* creation (8) and modification (8) stay zero */
-    wr32(out, 20, rd32(p, 12));          // timescale
-    wr64(out, 24, rd32(p, 16));          // duration (widened, overwritten below)
-    out.set(p.subarray(20), 32);         // rate .. nextTrackID
-    return out;
+  function findEsds(b, start) {
+    var ch = scanRaw(b, start, b.length), i;
+    for (i = 0; i < ch.length; i++) {
+      if (ch[i].type === 'esds') return ch[i].payload;
+      if (ch[i].type === 'wave') {
+        var w = findEsds(ch[i].payload, 0);
+        if (w) return w;
+      }
+    }
+    return null;
   }
 
-  // ── iTunes-style tool tag (replaces the source metadata) ──────────────────
-  function buildTagUdta(tool) {
+  function rebuildAudioEntry(entry, trackId, br, info) {
+    var b = entry.payload;
+    if (entry.type !== 'mp4a' || b.length < 28) return entry;
+    var ver = rd16(b, 8);
+    if (ver > 1) return entry;            // QuickTime v2 sound description — left alone
+    var esdsP = findEsds(b, ver === 1 ? 44 : 28);
+    var es = esdsP && parseEsds(esdsP);
+    if (!es) return entry;
+    info.aac = es.oti === 0x40 || es.oti === 0x66 || es.oti === 0x67 || es.oti === 0x68;
+    var head = new Uint8Array(b.subarray(0, 28));
+    fill0(head, 8, 8);                    // version 0, revision, vendor
+    wr16(head, 20, 0); wr16(head, 22, 0); // compression id, packet size
+    return {
+      type: 'mp4a',
+      payload: concat([head, serialize(buildEsds(trackId, es.oti, es.dsi, br)), serialize(btrtBox(br))])
+    };
+  }
+
+  function rebuildStsd(tr, trackId, br, info) {
+    var src = kid(tr.stbl, 'stsd');
+    var p = src.payload, n = rd32(p, 4);
+    var entries = scanRaw(p, 8, p.length).slice(0, n);
+    var out = [fullHeader(8)];
+    wr32(out[0], 4, entries.length);
+    for (var i = 0; i < entries.length; i++) {
+      var e = { type: entries[i].type, payload: entries[i].payload };
+      if (tr.handler === 'vide') e = rebuildVideoEntry(e, br);
+      else if (tr.handler === 'soun') e = rebuildAudioEntry(e, trackId, br, info);
+      out.push(serialize(box(e.type, e.payload)));
+    }
+    return box('stsd', concat(out));
+  }
+
+  // ── fixed boxes FFmpeg always writes the same way ─────────────────────────
+  var IDENTITY = [0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000];
+
+  function buildMvhd(duration, nextId) {
+    var v1 = duration >= I32_MAX;
+    var p = fullHeader(v1 ? 112 : 100, v1 ? 1 : 0);
+    var o = v1 ? 20 : 12;
+    wr32(p, o, MOVIE_TIMESCALE);
+    if (v1) wr64(p, o + 4, duration); else wr32(p, o + 4, duration);
+    o += v1 ? 12 : 8;
+    wr32(p, o, 0x00010000);               // rate 1.0
+    wr16(p, o + 4, 0x0100);               // volume 1.0
+    o += 16;                              // + reserved 10
+    for (var i = 0; i < 9; i++) wr32(p, o + i * 4, IDENTITY[i]);
+    o += 36 + 24;                         // matrix + pre_defined
+    wr32(p, o, nextId);
+    return box('mvhd', p);
+  }
+
+  function buildTkhd(tr, id, duration) {
+    var v1 = duration >= I32_MAX;
+    var p = fullHeader(v1 ? 96 : 84, v1 ? 1 : 0, 3);    // enabled | in movie
+    var o = v1 ? 20 : 12;
+    wr32(p, o, id);
+    if (v1) wr64(p, o + 8, duration); else wr32(p, o + 8, duration);
+    o += v1 ? 16 : 12;
+    o += 8;                               // reserved
+    wr16(p, o + 2, tr.handler === 'soun' ? 1 : 0);      // alternate_group
+    wr16(p, o + 4, tr.handler === 'soun' ? 0x0100 : 0); // volume
+    o += 8;
+    var src = tr.tkhd && tr.tkhd.payload, sl = src && tkhdLayout(src), i;
+    for (i = 0; i < 9; i++) wr32(p, o + i * 4, src ? rd32(src, sl.matrix + i * 4) : IDENTITY[i]);
+    o += 36;
+    if (tr.handler === 'vide' && src) { wr32(p, o, rd32(src, sl.wh)); wr32(p, o + 4, rd32(src, sl.wh + 4)); }
+    return box('tkhd', p);
+  }
+
+  /* FFmpeg mov_write_edts_tag + tkhd duration rules */
+  function timing(tr) {
+    var sd = startDts(tr), sc = startCts(tr);
+    var ptsDur = endPts(tr) - (sd + sc);
+    var dur = Math.ceil(ptsDur * MOVIE_TIMESCALE / tr.timescale);
+    var delay = Math.floor((sd + sc) * MOVIE_TIMESCALE / tr.timescale);
+    var edits;
+    if (delay > 0) {
+      edits = [[delay, -1], [dur, sc]];
+    } else {
+      edits = [[Math.max(0, dur + delay), -Math.min(sd, 0)]];
+    }
+    var trackDur = Math.max(0, Math.ceil(endPts(tr) * MOVIE_TIMESCALE / tr.timescale));
+    return { duration: trackDur, edits: edits };
+  }
+  function buildEdts(edits) {
+    var v1 = false, i;
+    for (i = 0; i < edits.length; i++) if (edits[i][0] >= I32_MAX || edits[i][1] >= I32_MAX) v1 = true;
+    var stride = v1 ? 20 : 12;
+    var p = fullHeader(8 + edits.length * stride, v1 ? 1 : 0);
+    wr32(p, 4, edits.length);
+    for (i = 0; i < edits.length; i++) {
+      var o = 8 + i * stride;
+      if (v1) { wr64(p, o, edits[i][0]); wr64(p, o + 8, edits[i][1]); wr32(p, o + 16, 0x00010000); }
+      else { wr32(p, o, edits[i][0]); wr32(p, o + 4, edits[i][1] >>> 0); wr32(p, o + 8, 0x00010000); }
+    }
+    return cbox('edts', [box('elst', p)]);
+  }
+
+  function buildMdhd(tr) {
+    var duration = sum(tr.dur, tr.count);
+    var v1 = duration > U32_MAX;
+    var p = fullHeader(v1 ? 36 : 24, v1 ? 1 : 0);
+    var o = v1 ? 20 : 12;
+    wr32(p, o, tr.timescale);
+    if (v1) wr64(p, o + 4, duration); else wr32(p, o + 4, duration);
+    o += v1 ? 12 : 8;
+    var src = tr.mdhd.payload;
+    var lang = rd16(src, headLayout(src).rest);
+    wr16(p, o, lang || 0x55c4);           // 'und' when missing
+    return box('mdhd', p);
+  }
+
+  function buildHdlr(tr) {
+    var src = kid(tr.mdia, 'hdlr').payload;
+    var name = src.length > 24 ? src.subarray(24) : new Uint8Array(0);
+    var end = name.length;
+    while (end > 0 && name[end - 1] === 0) end--;
+    name = name.subarray(0, end);
+    if (!name.length) name = utf8(tr.handler === 'vide' ? 'VideoHandler' : 'SoundHandler');
+    var p = new Uint8Array(24 + name.length + 1);
+    p.set(fourcc(tr.handler), 8);
+    p.set(name, 24);
+    return box('hdlr', p);
+  }
+
+  function buildDinf() {
+    var url = rawBox('url ', bytes([0, 0, 0, 1]));
+    var dref = fullHeader(8); wr32(dref, 4, 1);
+    return cbox('dinf', [box('dref', concat([dref, url]))]);
+  }
+
+  function buildUdta(tool) {
     var text = utf8(tool);
     var dataPayload = new Uint8Array(8 + text.length);
     wr32(dataPayload, 0, 1);             // well-known type 1 = UTF-8
     dataPayload.set(text, 8);
-    var ilst = { type: 'ilst', children: [
-      { type: '©too', children: [box('data', dataPayload)] }
-    ] };
-    /* version/flags(4) pre_defined(4) handler_type(4) reserved(12) name(1) */
-    var hdlrPayload = new Uint8Array(25);
-    hdlrPayload[8] = 0x6d; hdlrPayload[9] = 0x64;
-    hdlrPayload[10] = 0x69; hdlrPayload[11] = 0x72;   // 'mdir'
-    var metaBytes = concat([
-      new Uint8Array(4),
-      serialize(box('hdlr', hdlrPayload)),
-      serialize(ilst)
-    ]);
-    return { type: 'udta', children: [box('meta', metaBytes)] };
+    var ilst = rawBox('ilst', rawBox('\u00a9too', rawBox('data', dataPayload)));
+    var hdlr = new Uint8Array(25);
+    hdlr.set(fourcc('mdir'), 8);
+    hdlr.set(fourcc('appl'), 12);
+    return cbox('udta', [box('meta', concat([new Uint8Array(4), rawBox('hdlr', hdlr), ilst]))]);
   }
 
-  // ── sample interleave plan ────────────────────────────────────────────────
-  /* Reproduces the reference layout: one chunk per audio sample, with the
-     video pointer running `lead` media ticks ahead of the audio clock.
-     Returns null when the track mix isn't exactly one video + one audio, in
-     which case the caller keeps the source interleave. */
-  function planInterleave(video, audio) {
-    var runs = [];
-    var iv = 0, ia;
-    for (ia = 0; ia < audio.count; ia++) {
-      runs.push({ track: audio, first: ia, count: 1 });
-      /* audio clock converted to video ticks, truncated, plus the reorder lead */
-      var limit = Math.floor(audio.dts[ia] * video.timescale / audio.timescale) + video.lead;
-      var n = 0;
-      while (iv < video.count && video.dts[iv] < limit) { iv++; n++; }
-      if (n) runs.push({ track: video, first: iv - n, count: n });
+  function buildFtyp(videoCodec) {
+    var brands = ['isom', 'iso2'];
+    if (videoCodec === 'avc1' || videoCodec === 'avc3') brands.push('avc1');
+    brands.push('mp41');
+    var p = new Uint8Array(8 + brands.length * 4);
+    p.set(fourcc('isom'), 0);
+    wr32(p, 4, 0x200);
+    for (var i = 0; i < brands.length; i++) p.set(fourcc(brands[i]), 8 + i * 4);
+    return rawBox('ftyp', p);
+  }
+
+  function buildTrak(tr, id, br, chunks, big) {
+    var info = {};
+    var tim = timing(tr);
+    var stbl = [rebuildStsd(tr, id, br, info), box('stts', writeStts(tr.dur, tr.count))];
+    if (tr.handler === 'vide') {
+      if (tr.sync) {
+        var all = true;
+        for (var i = 0; i < tr.count; i++) if (!tr.sync[i]) { all = false; break; }
+        if (!all) stbl.push(box('stss', writeStss(tr.sync, tr.count)));
+      }
+      if (tr.disposable) stbl.push(box('sdtp', writeSdtp(tr)));
+      if (tr.cto) stbl.push(box('ctts', writeCtts(tr.cto, tr.count)));
     }
-    if (iv < video.count) runs.push({ track: video, first: iv, count: video.count - iv });
-    return runs;
+    stbl.push(box('stsc', writeStsc(chunks)));
+    stbl.push(box('stsz', writeStsz(tr.sizes, tr.count)));
+    stbl.push(box(big ? 'co64' : 'stco', writeStco(chunks, 0, big)));
+    if (tr.handler === 'soun' && info.aac) stbl = stbl.concat(writeRoll(tr.count));
+
+    var mh = tr.handler === 'vide'
+      ? box('vmhd', bytes([0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0]))
+      : box('smhd', new Uint8Array(8));
+    var trak = cbox('trak', [
+      buildTkhd(tr, id, tim.duration),
+      buildEdts(tim.edits),
+      cbox('mdia', [buildMdhd(tr), buildHdlr(tr), cbox('minf', [mh, buildDinf(), cbox('stbl', stbl)])])
+    ]);
+    return { trak: trak, duration: tim.duration, stco: stbl[stbl.length - (tr.handler === 'soun' && info.aac ? 3 : 1)], aac: !!info.aac };
   }
 
-  // ── main patch ─────────────────────────────────────────────────────────────
+  function sampleFormat(tr) {
+    var p = kid(tr.stbl, 'stsd').payload;
+    return p.length >= 16 ? type4(p, 12) : null;
+  }
+
+  // ── main ───────────────────────────────────────────────────────────────────
   /**
    * layout : { ftyp:{start,end}, moov:{start,end}, mdat:{start,end,hs}, fileSize }
-   * moovBuf: Uint8Array holding the whole moov box (layout.moov.start..end)
-   * return : { moovBytes, freeBytes, mdatHeaderBytes, ranges, dummyBytes, ... , log }
+   * moovBuf: Uint8Array holding the whole moov box
+   * return : { ftypBytes, moovBytes, freeBytes, mdatHeaderBytes, ranges, log, ... }
    */
   function build(layout, moovBuf) {
     var log = [];
@@ -518,265 +797,115 @@
 
     var traks = kids(moov, 'trak');
     if (!traks.length) throw new Error('No tracks inside moov.');
-
     var mvhd = kid(moov, 'mvhd');
     if (!mvhd) throw new Error('The mvhd box could not be read.');
-    var movieTimescale = rd32(mvhd.payload, headLayout(mvhd.payload).ts) || 1000;
+    var srcMovieTs = rd32(mvhd.payload, headLayout(mvhd.payload).ts) || 1000;
 
-    // 1. snapshot every track's sample tables
-    var tracks = [];
-    for (i = 0; i < traks.length; i++) tracks.push(readTrack(traks[i], i));
-
-    var audio = null, video = null, audioCount = 0, videoCount = 0;
-    for (i = 0; i < tracks.length; i++) {
-      if (tracks[i].handler === 'soun') { audioCount++; if (!audio) audio = tracks[i]; }
-      if (tracks[i].handler === 'vide') { videoCount++; if (!video) video = tracks[i]; }
+    /* FFmpeg default mapping: one video, one audio — in that order */
+    var video = null, audio = null, dropped = 0;
+    for (i = 0; i < traks.length; i++) {
+      var h = handlerOf(traks[i]);
+      if (h === 'vide' && !video) video = readTrack(traks[i], i, srcMovieTs);
+      else if (h === 'soun' && !audio) audio = readTrack(traks[i], i, srcMovieTs);
+      else dropped++;
     }
-    if (!audio) {
-      throw new Error('No audio track. This method needs audio as the source for the second track.');
+    if (!video) throw new Error('This file has no video track.');
+    if (dropped) log.push(dropped + ' extra track(s) dropped (only 1 video + 1 audio kept)');
+
+    if (audio && TRIM_AUDIO_TO_VIDEO) {
+      trimToEnd(audio, Math.round(endPts(video) * audio.timescale / video.timescale), log);
     }
 
-    var sampleCount = audio.count;
-    var extra = sampleCount * (SAMPLE_MULTIPLIER - 1);
-    var dummyBytesLen = extra * DUMMY_SAMPLE_BYTES;
+    var tracks = audio ? [video, audio] : [video];
 
-    // 2. mdat geometry — original payload is rewritten sample by sample
-    var origHs = layout.mdat.hs || 8;
-    var origPayloadStart = layout.mdat.start + origHs;
-    var origPayloadLen = (layout.mdat.end - layout.mdat.start) - origHs;
-    var carried = 0;
-    for (i = 0; i < tracks.length; i++) carried += tracks[i].totalBytes;
-
-    var canInterleave = (videoCount === 1 && audioCount === 1 && tracks.length === 2 &&
-                         carried === origPayloadLen);
-    var payloadLen = (canInterleave ? carried : origPayloadLen) + audio.totalBytes + dummyBytesLen;
-
-    /* 64-bit offsets once the file can't be addressed in 32 bits. The bound is
-       deliberately generous — an unnecessary co64 is still valid. */
-    var moovBound = moovBuf.length * 3 + 1048576;
-    var big = (payloadLen + moovBound + 64) > U32_MAX;
-
-    var mdatHs = (payloadLen + 8) > U32_MAX ? 16 : 8;
-    var mdatSize = payloadLen + mdatHs;
-
-    // 3. lay the new mdat out, collecting source byte ranges in output order
-    var ranges = [];
-    function pushRange(start, len) {
-      if (!len) return;
+    /* interleave + FFmpeg chunking */
+    var order = interleave(tracks);
+    var chunks = tracks.map(function () { return []; });
+    var ranges = [], pos = 0;
+    var lastTrack = -1, cur = null;
+    for (i = 0; i < order.length; i += 2) {
+      var k = order[i], s = order[i + 1], tr = tracks[k], size = tr.sizes[s];
+      var d = tr.sampleDesc[s];
+      if (lastTrack === k && cur && cur.size + size < CHUNK_LIMIT && cur.d === d) {
+        cur.n++; cur.size += size;
+      } else {
+        cur = { pos: pos, n: 1, size: size, d: d };
+        chunks[k].push(cur);
+      }
+      lastTrack = k;
+      var src = tr.sampleOffsets[s];
       var last = ranges.length ? ranges[ranges.length - 1] : null;
-      if (last && last.end === start) last.end = start + len;
-      else ranges.push({ start: start, end: start + len });
+      if (last && last.end === src) last.end = src + size;
+      else ranges.push({ start: src, end: src + size });
+      pos += size;
     }
+    var payloadLen = pos;
+    log.push('interleaved by DTS: ' + chunks.map(function (c, n) {
+      return tracks[n].handler + ' ' + tracks[n].count + ' samples / ' + c.length + ' chunks';
+    }).join(', '));
 
-    var pos = 0;
-    if (canInterleave) {
-      var runs = planInterleave(video, audio);
-      for (i = 0; i < runs.length; i++) {
-        var r = runs[i], tk = r.track;
-        tk.newChunkOffsets.push(pos);
-        tk.newSpc.push(r.count);
-        tk.newDesc.push(tk.sampleDesc[r.first]);
-        for (j = 0; j < r.count; j++) {
-          var s = r.first + j;
-          pushRange(tk.sampleOffsets[s], tk.sizes[s]);
-          pos += tk.sizes[s];
-        }
+    /* mdat header: 8 bytes + 'free', or a 16-byte header that eats the 'free' */
+    var wide = payloadLen + 8 > U32_MAX;
+    var ftypBytes = buildFtyp(sampleFormat(video));
+
+    function assemble(big) {
+      var built = [], maxDur = 0;
+      for (var n = 0; n < tracks.length; n++) {
+        built.push(buildTrak(tracks[n], n + 1, bitRates(tracks[n]), chunks[n], big));
+        maxDur = Math.max(maxDur, built[n].duration);
       }
-      for (i = 0; i < tracks.length; i++) {
-        var seen = 0;
-        for (j = 0; j < tracks[i].newSpc.length; j++) seen += tracks[i].newSpc[j];
-        if (seen !== tracks[i].count) {
-          throw new Error('Interleave lost samples on track ' + (i + 1) +
-                          ' (' + seen + ' of ' + tracks[i].count + ').');
-        }
-      }
-      log.push('re-interleaved 1:1 per audio frame — ' +
-               audio.newChunkOffsets.length + ' audio + ' +
-               video.newChunkOffsets.length + ' video chunks, ' +
-               'video leading by ' + video.lead + ' media tick(s)');
-    } else {
-      /* keep the source interleave: copy the payload as one range and only
-         shift the chunk offsets */
-      pushRange(origPayloadStart, origPayloadLen);
-      pos = origPayloadLen;
-      for (i = 0; i < tracks.length; i++) {
-        var t = tracks[i];
-        for (j = 0; j < t.chunkCount; j++) t.newChunkOffsets.push(t.chunkOffsets[j] - origPayloadStart);
-        for (j = 0; j < t.chunkCount; j++) { t.newSpc.push(t.spc[j]); t.newDesc.push(t.desc[j]); }
-      }
-      log.push('source interleave kept (' +
-               (tracks.length !== 2 ? tracks.length + ' tracks' :
-                carried !== origPayloadLen ? 'mdat holds ' + (origPayloadLen - carried) + ' uncovered byte(s)' :
-                videoCount + ' video / ' + audioCount + ' audio') + ')');
+      var m = cbox('moov', [buildMvhd(maxDur, tracks.length + 1)]
+        .concat(built.map(function (b) { return b.trak; }))
+        .concat([buildUdta(TOOL_TAG)]));
+      return { moov: m, built: built };
     }
 
-    // 4. duplicated audio payload, then the dummy block — both inside mdat
-    var dupChunkOffsets = [], dupSpc = [], dupDesc = [];
-    var dupRelStart = pos;
-    for (i = 0; i < sampleCount; i++) {
-      dupChunkOffsets.push(pos);
-      dupSpc.push(1);
-      dupDesc.push(audio.sampleDesc[i]);
-      pushRange(audio.sampleOffsets[i], audio.sizes[i]);
-      pos += audio.sizes[i];
-    }
-    /* the dummies join the final chunk, directly behind the last real sample */
-    dupSpc[dupSpc.length - 1] += extra;
-    var dummyRelStart = pos;
-    pos += dummyBytesLen;
-    if (pos !== payloadLen) {
-      throw new Error('mdat layout mismatch: planned ' + payloadLen + ', produced ' + pos + '.');
+    var big = false;
+    var asm = assemble(big);
+    var moovSize = nodeSize(asm.moov);
+    var payloadStart = ftypBytes.length + moovSize + 16;  // free(8)+mdat(8), or mdat(16)
+    var lastChunk = 0;
+    for (i = 0; i < chunks.length; i++) for (j = 0; j < chunks[i].length; j++) lastChunk = Math.max(lastChunk, chunks[i][j].pos);
+    if (payloadStart + lastChunk > U32_MAX) {
+      big = true;
+      asm = assemble(big);
+      moovSize = nodeSize(asm.moov);
+      payloadStart = ftypBytes.length + moovSize + 16;
     }
 
-    // 5. video timebase -> canonical units
-    var factor = 0;
-    if (video && video.timescale && video.timescale < VIDEO_TIMESCALE_TARGET) {
-      factor = rescaleMedia(video, Math.floor(VIDEO_TIMESCALE_TARGET / video.timescale), log);
+    /* real chunk offsets */
+    for (i = 0; i < tracks.length; i++) {
+      asm.built[i].stco.payload = writeStco(chunks[i], payloadStart, big);
     }
+    if (nodeSize(asm.moov) !== moovSize) throw new Error('moov size shifted while writing chunk offsets.');
 
-    // 6. build the second audio track
-    var maxId = 0;
-    for (i = 0; i < tracks.length; i++) maxId = Math.max(maxId, trackId(tracks[i].trak));
-    var newId = maxId + 1;
-
-    var nt = cloneNode(audio.trak);
-    setTrackId(nt, newId);
-    var nStbl = stblOf(nt);
-    var srcStbl = audio.stbl;
-
-    /* stts: one extra entry — `extra` samples of 1 tick */
-    var sStts = kid(srcStbl, 'stts');
-    var oldN = rd32(sStts.payload, 4);
-    var stts = new Uint8Array(8 + (oldN + 1) * 8);
-    stts.set(sStts.payload.subarray(0, 8 + oldN * 8), 0);
-    wr32(stts, 4, oldN + 1);
-    wr32(stts, 8 + oldN * 8, extra);
-    wr32(stts, 12 + oldN * 8, 1);
-    kid(nStbl, 'stts').payload = stts;
-
-    /* stsz: `extra` more entries of 8 bytes each */
-    var sStsz = kid(srcStbl, 'stsz');
-    var stsz = new Uint8Array(12 + (sampleCount + extra) * 4);
-    wr32(stsz, 0, rd32(sStsz.payload, 0));
-    wr32(stsz, 4, 0);
-    wr32(stsz, 8, sampleCount + extra);
-    for (i = 0; i < sampleCount; i++) wr32(stsz, 12 + i * 4, audio.sizes[i]);
-    for (i = 0; i < extra; i++) wr32(stsz, 12 + (sampleCount + i) * 4, DUMMY_SAMPLE_BYTES);
-    kid(nStbl, 'stsz').payload = stsz;
-
-    /* mdhd.duration grows by `extra` ticks */
-    var nMdhd = kid(kid(nt, 'mdia'), 'mdhd');
-    var newMediaDuration = 0;
-    if (nMdhd) {
-      var nLay = headLayout(nMdhd.payload);
-      newMediaDuration = readDur(nMdhd.payload, nLay) + extra;
-      writeDur(nMdhd.payload, nLay, newMediaDuration);
-    }
-
-    /* tkhd: own duration, and an alternate_group of its own so players treat
-       it as an additional track rather than a swap-in for the first one */
-    var nTkhd = kid(nt, 'tkhd');
-    if (nTkhd) {
-      var tLay = tkhdLayout(nTkhd.payload);
-      if (newMediaDuration && audio.timescale) {
-        writeDur(nTkhd.payload, tLay,
-                 Math.ceil(newMediaDuration * movieTimescale / audio.timescale));
-      }
-      wr16(nTkhd.payload, tLay.altGroup, (rd16(nTkhd.payload, tLay.altGroup) + 1) & 0xffff);
-    }
-
-    /* its edit list, retimed for the longer media */
-    if (newMediaDuration && audio.timescale) {
-      retimeElst(nt, newMediaDuration, audio.timescale, movieTimescale);
-    }
-
-    log.push('audio track #' + newId + ' built: ' + sampleCount + ' real samples + ' +
-             extra + ' dummy = ' + (sampleCount + extra) + ' (x' + SAMPLE_MULTIPLIER + ')');
-    log.push('audio payload duplicated (' + audio.totalBytes + ' bytes) + ' +
-             dummyBytesLen + ' bytes of dummy samples, both inside mdat');
-
-    /* insert right after the last trak */
-    var lastTrakIdx = -1;
-    for (i = 0; i < moov.children.length; i++) if (moov.children[i].type === 'trak') lastTrakIdx = i;
-    moov.children.splice(lastTrakIdx + 1, 0, nt);
-
-    // 7. mvhd -> version 1, duration unknown, nextTrackID bumped
-    mvhd.payload = mvhdToV1(mvhd.payload);
-    var mvLay = headLayout(mvhd.payload);
-    zeroTimes(mvhd.payload, mvLay);
-    fill(mvhd.payload, mvLay.dur, 8, 0xff);
-    wr32(mvhd.payload, mvhd.payload.length - 4, newId + 1);
-    log.push('mvhd -> version 1, duration declared unknown, nextTrackID ' + (newId + 1));
-
-    // 8. zero every creation/modification stamp
-    var allTraks = kids(moov, 'trak');
-    for (i = 0; i < allTraks.length; i++) {
-      var tk2 = kid(allTraks[i], 'tkhd');
-      if (tk2) zeroTimes(tk2.payload, tkhdLayout(tk2.payload));
-      var md2 = kid(kid(allTraks[i], 'mdia'), 'mdhd');
-      if (md2) zeroTimes(md2.payload, headLayout(md2.payload));
-    }
-
-    // 9. replace the source metadata with one tool tag
-    dropChild(moov, 'udta');
-    dropChild(moov, 'meta');
-    moov.children.push(buildTagUdta(TOOL_TAG));
-
-    // 10. tables get their final shape now, with placeholder offsets, so the
-    //     moov size settles before the real offsets are known
-    for (i = 0; i < tracks.length; i++) applyChunkTable(tracks[i], 0, big);
-    var ntTrack = { stbl: nStbl, newChunkOffsets: dupChunkOffsets, newSpc: dupSpc, newDesc: dupDesc };
-    applyChunkTable(ntTrack, 0, big);
-
-    // 11. new file layout: ftyp | moov | free | mdat
-    var freeBytes = new Uint8Array(8);
-    wr32(freeBytes, 0, 8);
-    freeBytes[4] = 0x66; freeBytes[5] = 0x72; freeBytes[6] = 0x65; freeBytes[7] = 0x65; // 'free'
-
-    var ftypSize = layout.ftyp ? (layout.ftyp.end - layout.ftyp.start) : 0;
-    var moovSize = nodeSize(moov);
-    var newMdatStart = ftypSize + moovSize + freeBytes.length;
-    var payloadStart = newMdatStart + mdatHs;
-
-    // 12. same tables, real offsets
-    for (i = 0; i < tracks.length; i++) applyChunkTable(tracks[i], payloadStart, big);
-    applyChunkTable(ntTrack, payloadStart, big);
-    if (nodeSize(moov) !== moovSize) {
-      throw new Error('moov size shifted while writing chunk offsets.');
-    }
-
-    var mdatHeaderBytes = new Uint8Array(mdatHs);
-    if (mdatHs === 16) {
+    var freeBytes, mdatHeaderBytes;
+    if (wide) {
+      freeBytes = new Uint8Array(0);
+      mdatHeaderBytes = new Uint8Array(16);
       wr32(mdatHeaderBytes, 0, 1);
-      wr64(mdatHeaderBytes, 8, mdatSize);
+      mdatHeaderBytes.set(fourcc('mdat'), 4);
+      wr64(mdatHeaderBytes, 8, payloadLen + 16);
     } else {
-      wr32(mdatHeaderBytes, 0, mdatSize);
+      freeBytes = new Uint8Array(8);
+      wr32(freeBytes, 0, 8); freeBytes.set(fourcc('free'), 4);
+      mdatHeaderBytes = new Uint8Array(8);
+      wr32(mdatHeaderBytes, 0, payloadLen + 8);
+      mdatHeaderBytes.set(fourcc('mdat'), 4);
     }
-    mdatHeaderBytes[4] = 0x6d; mdatHeaderBytes[5] = 0x64;
-    mdatHeaderBytes[6] = 0x61; mdatHeaderBytes[7] = 0x74;                        // 'mdat'
 
-    log.push('moov moved to the front (faststart) + 8-byte free box; mdat now ' +
-             mdatSize + ' bytes' + (big ? ', 64-bit chunk offsets' : ''));
-
-    // 13. dummy block
-    var dummy = new Uint8Array(dummyBytesLen);
-    for (i = 0; i < dummy.length; i++) dummy[i] = DUMMY_PATTERN[i % DUMMY_PATTERN.length];
+    log.push('rebuilt as FFmpeg-style faststart MP4: ftyp | moov | free | mdat' + (big ? ' (co64)' : ''));
 
     return {
-      moovBytes: serialize(moov),
+      ftypBytes: ftypBytes,
+      moovBytes: serialize(asm.moov),
       freeBytes: freeBytes,
       mdatHeaderBytes: mdatHeaderBytes,
       ranges: ranges,
-      dummyBytes: dummy,
-      newMdatStart: newMdatStart,
-      mdatSize: mdatSize,
-      dupStart: payloadStart + dupRelStart,
-      dummyStart: payloadStart + dummyRelStart,
-      addedSamples: extra,
-      newTrackId: newId,
-      videoTimescale: video ? video.timescale : 0,
-      videoTimescaleFactor: factor,
-      reinterleaved: canInterleave,
+      newMdatStart: ftypBytes.length + moovSize + freeBytes.length,
+      mdatSize: payloadLen + mdatHeaderBytes.length,
+      hasAudio: !!audio,
+      droppedTracks: dropped,
       log: log
     };
   }
@@ -799,29 +928,22 @@
         sz = size - pos;
       }
       if (sz < hs) break;
-      if (t === 'ftyp' || t === 'moov' || t === 'mdat') {
+      if ((t === 'ftyp' || t === 'moov' || t === 'mdat') && !layout[t]) {
         layout[t] = { start: pos, end: pos + sz, hs: hs };
       }
       pos += sz;
     }
     if (!layout.moov) throw new Error('No moov box found — this is not a valid MP4/MOV file.');
     if (!layout.mdat) throw new Error('No mdat box found. Fragmented files (fMP4) are not supported yet.');
-    if (!layout.ftyp) throw new Error('No ftyp box found.');
     return layout;
   }
 
   /** Assemble the result as a Blob without loading the video into memory. */
   function buildBlob(file, layout, res) {
-    var parts = [
-      file.slice(layout.ftyp.start, layout.ftyp.end),
-      res.moovBytes,
-      res.freeBytes,
-      res.mdatHeaderBytes,
-    ];
+    var parts = [res.ftypBytes, res.moovBytes, res.freeBytes, res.mdatHeaderBytes];
     for (var i = 0; i < res.ranges.length; i++) {
       parts.push(file.slice(res.ranges[i].start, res.ranges[i].end));
     }
-    parts.push(res.dummyBytes);
     return new Blob(parts, { type: 'video/mp4' });
   }
 
@@ -832,11 +954,10 @@
     parseBoxes: parseBoxes,
     serialize: serialize,
     _const: {
-      DUMMY_PATTERN: DUMMY_PATTERN,
-      DUMMY_SAMPLE_BYTES: DUMMY_SAMPLE_BYTES,
-      SAMPLE_MULTIPLIER: SAMPLE_MULTIPLIER,
-      VIDEO_TIMESCALE_TARGET: VIDEO_TIMESCALE_TARGET,
       TOOL_TAG: TOOL_TAG,
+      MOVIE_TIMESCALE: MOVIE_TIMESCALE,
+      CHUNK_LIMIT: CHUNK_LIMIT,
+      TRIM_AUDIO_TO_VIDEO: TRIM_AUDIO_TO_VIDEO,
     },
   };
 });
