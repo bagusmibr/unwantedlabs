@@ -302,6 +302,13 @@ export default function AdminPage() {
                   <div className={styles.emptyTable}>Tidak ada user ditemukan</div>
                 ) : (
                   <table className={styles.table}>
+                    <colgroup>
+                      <col className={styles.colUser} />
+                      <col className={styles.colStatus} />
+                      <col className={styles.colDate} />
+                      <col className={styles.colDevice} />
+                      <col className={styles.colAction} />
+                    </colgroup>
                     <thead>
                       <tr>
                         <th>Pengguna</th>
@@ -322,7 +329,7 @@ export default function AdminPage() {
                             animate={{ opacity: 1, y: 0 }}
                             transition={{ delay: Math.min(ri, 15) * 0.03, duration: 0.4 }}
                           >
-                            <td>
+                            <td data-label="Pengguna">
                               <div className={styles.userCell}>
                                 <div className={styles.userAvatar}>{(u.name || u.email || "?")[0].toUpperCase()}</div>
                                 <div className={styles.userInfo}>
@@ -334,7 +341,7 @@ export default function AdminPage() {
                                 </div>
                               </div>
                             </td>
-                            <td>
+                            <td data-label="Status">
                               <div className={styles.statusCol}>
                                 {(["mp4", "analytics"] as const).map((f) => {
                                   const active = (u.access ?? NO_ACCESS)[f];
@@ -351,7 +358,7 @@ export default function AdminPage() {
                                 })}
                               </div>
                             </td>
-                            <td className={styles.dateCell}>
+                            <td data-label="Tanggal" className={styles.dateCell}>
                               <div className={styles.dateMain} title={`Bergabung: ${fmtDate(u.createdAt)}`}>
                                 {fmtDate(u.createdAt)}
                               </div>
@@ -359,7 +366,7 @@ export default function AdminPage() {
                                 Aktif: {fmtDate(u.accessGrantedAt)}
                               </div>
                             </td>
-                            <td>
+                            <td data-label="Perangkat / IP">
                               {exempt ? (
                                 <div className={styles.deviceCardExempt}>
                                   <div className={styles.deviceExemptTitle}>Multi-PC · Bebas</div>
@@ -406,7 +413,7 @@ export default function AdminPage() {
                                 </>
                               )}
                             </td>
-                            <td>
+                            <td data-label="Aksi">
                               <div className={styles.actionBtns}>
                                 {(["mp4", "analytics"] as const).map((f) => {
                                   const on = (u.access ?? NO_ACCESS)[f];

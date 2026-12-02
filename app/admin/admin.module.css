@@ -176,13 +176,19 @@
   background: var(--glass);
   padding: 0;
   border-top: none;
-  overflow-x: auto;
+  overflow-x: hidden;
 }
 .table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
 }
+.colUser { width: 27%; }
+.colStatus { width: 12%; }
+.colDate { width: 14%; }
+.colDevice { width: 21%; }
+.colAction { width: 26%; }
 .table thead {
   position: sticky;
   top: 0;
@@ -243,13 +249,13 @@
   color: rgba(255,255,255,0.45);
   flex-shrink: 0;
 }
-.userInfo { min-width: 0; }
-.userNameRow { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; }
+.userInfo { min-width: 0; flex: 1; }
+.userNameRow { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; min-width: 0; }
 .userName {
   font-size: 12px;
   font-weight: 400;
   color: rgba(255,255,255,0.78);
-  max-width: 170px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -265,10 +271,11 @@
   flex-shrink: 0;
 }
 .userEmail {
+  display: block;
   font-size: 10px;
   color: rgba(255,255,255,0.32);
   font-family: var(--mono);
-  max-width: 195px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -324,11 +331,14 @@
 }
 
 /* Device / IP cells */
-.deviceStack { display: flex; flex-direction: column; gap: 6px; min-width: 150px; }
+.deviceStack { display: flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; }
 .deviceCard {
   padding: 6px 10px;
   border: 1px solid rgba(255,255,255,0.08);
   background: rgba(255,255,255,0.015);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 .deviceCardWarn {
   border-color: color-mix(in srgb, var(--bad) 35%, transparent);
@@ -338,22 +348,28 @@
   padding: 6px 10px;
   border: 1px solid color-mix(in srgb, var(--ok) 28%, transparent);
   background: color-mix(in srgb, var(--ok) 5%, transparent);
-  min-width: 150px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 .deviceExemptTitle {
   font-size: 9px;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--ok);
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.deviceIpRow { display: flex; align-items: center; gap: 6px; }
-.deviceWarnIcon { color: var(--bad); font-size: 9px; letter-spacing: 0.15em; }
+.deviceIpRow { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.deviceWarnIcon { color: var(--bad); font-size: 9px; letter-spacing: 0.15em; flex-shrink: 0; }
 .deviceIp {
   font-family: var(--mono);
   font-size: 11px;
   color: rgba(255,255,255,0.78);
   font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .deviceMeta {
@@ -361,6 +377,8 @@
   color: rgba(255,255,255,0.34);
   margin-top: 2px;
   letter-spacing: 0.06em;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .deviceEmpty {
@@ -388,11 +406,11 @@
 
 /* Action buttons inline */
 .actionBtns {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 5px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 .actionBtn {
   padding: 6px 9px;
@@ -529,6 +547,65 @@
 @media (max-width: 900px) {
   .statGrid { grid-template-columns: repeat(2, 1fr); }
   .statEngine { grid-column: 1 / -1; }
+}
+@media (max-width: 860px) {
+  .table,
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+    width: 100%;
+  }
+  .table colgroup,
+  .table thead {
+    display: none;
+  }
+  .table tbody tr {
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .table tbody tr:last-child {
+    border-bottom: none;
+  }
+  .table tbody td {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 7px 0 !important;
+    border-bottom: none;
+    text-align: right;
+  }
+  .table tbody td::before {
+    content: attr(data-label);
+    font-size: 8px;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: var(--faint);
+    padding-top: 3px;
+    flex-shrink: 0;
+    text-align: left;
+  }
+  .userCell {
+    flex: 1;
+    justify-content: flex-end;
+    text-align: left;
+  }
+  .statusCol {
+    flex-direction: row;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .deviceStack,
+  .deviceCardExempt {
+    width: 100%;
+    max-width: 240px;
+    text-align: left;
+  }
+  .attemptRow {
+    display: flex;
+    justify-content: flex-end;
+  }
 }
 @media (max-width: 768px) {
   .adminWrap { padding: 0 20px; }
