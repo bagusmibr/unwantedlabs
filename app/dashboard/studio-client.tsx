@@ -64,10 +64,12 @@ export default function StudioClient({
   hasAccess,
   lookupFailed,
   userName,
+  oldPatcherUrl,
 }: {
   hasAccess: boolean;
   lookupFailed: boolean;
   userName: string;
+  oldPatcherUrl: string | null;
 }) {
   const [pcStatus, setPcStatus] = useState<PCStatus | null>(null);
   const [checkError, setCheckError] = useState(false);
@@ -148,6 +150,13 @@ export default function StudioClient({
 
   const deviceAllowed = pcStatus?.allowed === true;
   const canPatch = deviceAllowed && engineReady && !!info?.hasAudio && !processing;
+  const engineUnavailable =
+    engineBlocked ||
+    (engineStatus !== null &&
+      (engineStatus.state === "maintenance" ||
+        engineStatus.state === "patched" ||
+        engineStatus.state === "offline" ||
+        engineStatus.state === "degraded"));
 
   async function handleFile(f: File) {
     if (!deviceAllowed || !engineReady) return;
@@ -245,6 +254,88 @@ export default function StudioClient({
     </svg>
   );
 
+  const renderOldPatcherCard = (emphasized: boolean) => {
+    if (!oldPatcherUrl) return null;
+    return (
+      <motion.section
+        className={`${styles.legacyCard} ${emphasized ? styles.legacyCardHot : ""}`}
+        aria-label="Unwanted Old Patcher"
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.5, ease: [0.22, 1, 0.36, 1] }}
+      >
+        <div>
+          <div className={styles.legacyHead}>
+            <div className={styles.legacyKicker}>
+              <span className={styles.legacyDot} aria-hidden="true" />
+              <span>
+                {emphasized
+                  ? id
+                    ? "Engine Cadangan · Disarankan Saat Ini"
+                    : "Backup Engine · Recommended Now"
+                  : id
+                    ? "Engine Cadangan · Alternatif"
+                    : "Backup Engine · Alternative"}
+              </span>
+            </div>
+            <span className={styles.legacyTag}>
+              {id ? "Aplikasi PC · Metode Lama" : "Desktop App · Legacy Method"}
+            </span>
+          </div>
+
+          <h3 className={styles.legacyTitle}>Unwanted Old Patcher</h3>
+
+          <p className={styles.legacyDesc}>
+            {emphasized
+              ? id
+                ? "Selagi engine web utama sedang dalam pemeliharaan atau penyesuaian, Anda tetap dapat menggunakan Unwanted Old Patcher sebagai alternatif agar proses optimasi video tetap berjalan lancar."
+                : "While the main web engine is undergoing maintenance or adjustments, you can continue using Unwanted Old Patcher as a fallback so your workflow stays uninterrupted."
+              : id
+                ? "Sebagai cadangan apabila engine web utama sedang dalam pemeliharaan atau belum dapat digunakan, Anda dapat mengunduh dan memakai Unwanted Old Patcher."
+                : "As a backup option whenever the main web engine is under maintenance or unavailable, you can download and use Unwanted Old Patcher."}
+          </p>
+
+          <div className={styles.legacyNotes}>
+            <div className={styles.legacyNoteCell}>
+              <div className={styles.legacyNoteK}>{id ? "Pemutaran di PC" : "Local Playback"}</div>
+              <p className={styles.legacyNoteV}>
+                {id
+                  ? "Video hasil patch akan tampak bergerak lambat (slow motion) saat diputar langsung di PC. Hal ini wajar dan merupakan bagian dari cara kerja metode lama."
+                  : "Patched videos will appear in slow motion when played directly on your PC. This is expected and part of how the legacy method works."}
+              </p>
+            </div>
+            <div className={styles.legacyNoteCell}>
+              <div className={styles.legacyNoteK}>{id ? "Cara Upload" : "Upload Flow"}</div>
+              <p className={styles.legacyNoteV}>
+                {id
+                  ? "Cara penggunaannya tetap sama — unggah video hasil patch melalui TikTok Studio Web seperti biasa agar tampil normal di TikTok."
+                  : "The upload process stays the same — upload the patched video via TikTok Studio Web as usual so it plays normally on TikTok."}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div className={styles.legacyFoot}>
+          <span className={styles.legacyMeta}>
+            {id ? "Akses khusus pengguna MP4 aktif" : "Exclusive to active MP4 members"}
+          </span>
+          <a
+            href={oldPatcherUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={`btn ${emphasized ? "" : "btn-ghost"} ${styles.legacyCta}`}
+            data-cursor={id ? "Unduh" : "Download"}
+          >
+            <svg className={styles.legacyArrow} viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+              <path d="M8 2.5v8m-3.5-3L8 11l3.5-3.5M3 13.5h10" fill="none" stroke="currentColor" strokeWidth="1.4" />
+            </svg>
+            <span>{id ? "Unduh Unwanted Old Patcher" : "Download Unwanted Old Patcher"}</span>
+          </a>
+        </div>
+      </motion.section>
+    );
+  };
+
   return (
     <>
       <Navbar />
@@ -338,26 +429,33 @@ export default function StudioClient({
               </a>
             </div>
           ) : engineBlocked ? (
-            /* ── Admin mengunci engine: tampilkan alasannya, bukan error ── */
+            /* ── Admin mengunci engine: tampilkan alasannya + Old Patcher ── */
             <div className="animate-in">
               <EngineStatusBanner status={engineStatus} showWhenOnline />
-              <div className={styles.noAccess}>
-                <div className={styles.noAccessLabel}>MP4 Studio</div>
-                <h2 className={styles.noAccessTitle}>{id ? "Studio Sedang Dikunci" : "Studio Is Locked"}</h2>
-                <p className={styles.noAccessDesc}>
-                  {id
-                    ? "Akses dan lisensimu tetap aman. Studio akan terbuka lagi otomatis begitu engine kembali normal — pantau perkembangannya di halaman Status."
-                    : "Your access and license are safe. The studio reopens automatically once the engine is back to normal — follow along on the Status page."}
-                </p>
-                <div className={styles.noAccessDivider} />
-                <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                  <a href="/status" className="btn" style={{ padding: "14px 20px" }}>
-                    {id ? "Lihat Status" : "View Status"}
-                  </a>
-                  <a href="/dashboard" className="btn btn-ghost" style={{ padding: "14px 20px" }}>
-                    {id ? "Muat Ulang" : "Reload"}
-                  </a>
+              <div className={styles.lockedGrid}>
+                <div className={styles.noAccess}>
+                  <div>
+                    <div className={styles.noAccessLabel}>MP4 Studio</div>
+                    <h2 className={styles.noAccessTitle}>{id ? "Studio Sedang Dikunci" : "Studio Is Locked"}</h2>
+                    <p className={styles.noAccessDesc}>
+                      {id
+                        ? "Akses dan lisensimu tetap aman. Studio akan terbuka lagi otomatis begitu engine kembali normal — sementara itu, Anda tetap bisa menggunakan Unwanted Old Patcher di samping."
+                        : "Your access and license are safe. The studio reopens automatically once the engine is back to normal — meanwhile, you can use Unwanted Old Patcher alongside."}
+                    </p>
+                  </div>
+                  <div>
+                    <div className={styles.noAccessDivider} />
+                    <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+                      <a href="/status" className="btn btn-ghost" style={{ padding: "14px 20px" }}>
+                        {id ? "Lihat Status" : "View Status"}
+                      </a>
+                      <a href="/dashboard" className="btn btn-ghost" style={{ padding: "14px 20px" }}>
+                        {id ? "Muat Ulang" : "Reload"}
+                      </a>
+                    </div>
+                  </div>
                 </div>
+                {renderOldPatcherCard(true)}
               </div>
             </div>
           ) : (
@@ -369,6 +467,9 @@ export default function StudioClient({
                   ? "Kamu admin — engine tetap dimuat supaya bisa menguji. Pelanggan saat ini melihat studio terkunci."
                   : "You're an admin — the engine still loads so you can test. Customers currently see a locked studio.") : undefined}
               />
+              {engineUnavailable && oldPatcherUrl && (
+                <div className={styles.legacyWrapTop}>{renderOldPatcherCard(true)}</div>
+              )}
               <div className={styles.statusBar}>
                 <div className={styles.statusDot} />
                 <span className={styles.statusText}>{id ? "Akses Aktif" : "Access Active"}</span>
@@ -523,6 +624,15 @@ export default function StudioClient({
                 <a href="https://www.tiktok.com/tiktokstudio/upload" target="_blank" rel="noopener noreferrer" className={styles.tiktokLink}>
                   {id ? "Buka TikTok Studio Upload" : "Open TikTok Studio Upload"}
                 </a>
+              )}
+
+              {!engineUnavailable && oldPatcherUrl && (
+                <div className={styles.legacyWrap}>
+                  <div className={styles.studioLabel}>
+                    {id ? "Alternatif Cadangan" : "Backup Alternative"}
+                  </div>
+                  {renderOldPatcherCard(false)}
+                </div>
               )}
             </div>
           )}

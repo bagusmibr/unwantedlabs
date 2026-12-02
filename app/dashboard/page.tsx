@@ -6,6 +6,9 @@ import StudioClient from "./studio-client";
 
 export const dynamic = "force-dynamic";
 
+const OLD_PATCHER_URL =
+  "https://drive.google.com/file/d/1DY_R-dVxD0ymHBaZlA14OCmXHMY2rq6J/view?usp=sharing";
+
 /**
  * Status berbayar ditentukan DI SERVER, bukan oleh state React.
  * Klien hanya menerima hasilnya sebagai prop; mesin aslinya tetap dijaga
@@ -33,6 +36,7 @@ export default async function DashboardPage() {
       hasAccess={hasAccess}
       lookupFailed={lookupFailed}
       userName={user.name || user.email?.split("@")[0] || "Studio"}
+      oldPatcherUrl={hasAccess ? OLD_PATCHER_URL : null}
     />
   );
 }

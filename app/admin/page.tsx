@@ -306,10 +306,8 @@ export default function AdminPage() {
                       <tr>
                         <th>Pengguna</th>
                         <th>Status</th>
-                        <th>Bergabung</th>
-                        <th>Aktif Sejak</th>
+                        <th>Tanggal</th>
                         <th>Perangkat / IP</th>
-                        <th>PC Ditolak</th>
                         <th>Aksi</th>
                       </tr>
                     </thead>
@@ -353,51 +351,59 @@ export default function AdminPage() {
                                 })}
                               </div>
                             </td>
-                            <td className={styles.dateCell}>{fmtDate(u.createdAt)}</td>
-                            <td className={styles.dateCell}>{fmtDate(u.accessGrantedAt)}</td>
+                            <td className={styles.dateCell}>
+                              <div className={styles.dateMain} title={`Bergabung: ${fmtDate(u.createdAt)}`}>
+                                {fmtDate(u.createdAt)}
+                              </div>
+                              <div className={styles.dateSub} title={`Aktif sejak: ${fmtDate(u.accessGrantedAt)}`}>
+                                Aktif: {fmtDate(u.accessGrantedAt)}
+                              </div>
+                            </td>
                             <td>
                               {exempt ? (
                                 <div className={styles.deviceCardExempt}>
-                                  <div className={styles.deviceExemptTitle}>Multi-PC · Bebas Perangkat</div>
+                                  <div className={styles.deviceExemptTitle}>Multi-PC · Bebas</div>
                                   <div className={styles.deviceMeta}>
                                     {u.devices && u.devices.length > 0
                                       ? `Terakhir: ${u.devices[0].ip}${u.devices.length > 1 ? ` · ${u.devices.length} PC` : ""}`
                                       : "Tidak dibatasi 1 PC"}
                                   </div>
                                 </div>
-                              ) : !u.devices || u.devices.length === 0 ? (
-                                <span className={styles.deviceEmpty}>Belum login</span>
                               ) : (
-                                <div className={styles.deviceStack}>
-                                  {u.devices.map((dev, idx) => (
-                                    <div
-                                      key={dev.id}
-                                      className={`${styles.deviceCard} ${u.devices!.length > 1 ? styles.deviceCardWarn : ""}`}
-                                    >
-                                      <div className={styles.deviceIpRow}>
-                                        {u.devices!.length > 1 && (
-                                          <span title="Multiple devices detected!" className={styles.deviceWarnIcon}>⚠</span>
-                                        )}
-                                        <span className={styles.deviceIp}>{dev.ip}</span>
-                                      </div>
-                                      <div className={styles.deviceMeta}>
-                                        PC #{idx + 1} · {fmtDate(dev.lastSeen)}
-                                      </div>
+                                <>
+                                  {!u.devices || u.devices.length === 0 ? (
+                                    <span className={styles.deviceEmpty}>Belum login</span>
+                                  ) : (
+                                    <div className={styles.deviceStack}>
+                                      {u.devices.map((dev, idx) => (
+                                        <div
+                                          key={dev.id}
+                                          className={`${styles.deviceCard} ${u.devices!.length > 1 ? styles.deviceCardWarn : ""}`}
+                                        >
+                                          <div className={styles.deviceIpRow}>
+                                            {u.devices!.length > 1 && (
+                                              <span title="Multiple devices detected!" className={styles.deviceWarnIcon}>⚠</span>
+                                            )}
+                                            <span className={styles.deviceIp}>{dev.ip}</span>
+                                          </div>
+                                          <div className={styles.deviceMeta}>
+                                            PC #{idx + 1} · {fmtDate(dev.lastSeen)}
+                                          </div>
+                                        </div>
+                                      ))}
                                     </div>
-                                  ))}
-                                </div>
-                              )}
-                            </td>
-                            <td>
-                              {!exempt && u.attemptCount && u.attemptCount > 0 ? (
-                                <span
-                                  title="Komputer berbeda yang ditolak karena kuota penuh"
-                                  className={styles.attemptBadge}
-                                >
-                                  {u.attemptCount}
-                                </span>
-                              ) : (
-                                <span className={styles.mutedDash}>—</span>
+                                  )}
+                                  {u.attemptCount && u.attemptCount > 0 ? (
+                                    <div className={styles.attemptRow}>
+                                      <span
+                                        title="Komputer berbeda yang ditolak karena kuota penuh"
+                                        className={styles.attemptBadge}
+                                      >
+                                        ⚠ {u.attemptCount} PC ditolak
+                                      </span>
+                                    </div>
+                                  ) : null}
+                                </>
                               )}
                             </td>
                             <td>
