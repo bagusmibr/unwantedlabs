@@ -148,7 +148,7 @@ export default function InspectorPage() {
         type: "data",
         text: data.cached
           ? (id ? "Sumber: cache (maks. 6 jam)" : "Source: cache (max 6h)")
-          : "Sumber: TikWM + TikTok Mobile API",
+          : (id ? "Sumber: TikTok Mobile + Web API" : "Source: TikTok Mobile + Web API"),
       });
       pushLog({ type: "success", text: id ? "Analisis selesai!" : "Analysis complete!" });
       setMeta(data.data);
@@ -159,7 +159,7 @@ export default function InspectorPage() {
     setLoading(false);
   }
 
-  const videoId = meta ? extractVideoId(url) : null;
+  const videoId = meta ? (meta.videoId || extractVideoId(url)) : null;
 
   return (
     <>
