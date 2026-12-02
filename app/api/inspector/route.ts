@@ -208,6 +208,74 @@ function isTikTokUrl(raw: string): boolean {
   }
 }
 
+const TIKTOK_ID_RE = /(?:video|photo|user)\/(\d+)/;
+
+function randomNumericId(len = 19): string {
+  let out = "";
+  for (let i = 0; i < len; i++) {
+    out += Math.floor(Math.random() * 10);
+  }
+  return out;
+}
+
+async function resolveTikTokId(rawUrl: string, deadline: number): Promise<string | null> {
+  const direct = rawUrl.match(TIKTOK_ID_RE);
+  if (direct) return direct[1];
+
+  const left = deadline - Date.now();
+  if (left < 1000) return null;
+
+  try {
+    const res = await fetch(rawUrl, {
+      headers: { "User-Agent": UA_MOBILE },
+      redirect: "manual",
+      signal: AbortSignal.timeout(Math.min(4000, left)),
+    });
+    const loc = res.headers.get("location") ?? "";
+    const fromLoc = loc.match(TIKTOK_ID_RE)?.[1] || res.url.match(TIKTOK_ID_RE)?.[1];
+    if (fromLoc) return fromLoc;
+
+    const body = await res.text();
+    return body.match(TIKTOK_ID_RE)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function fetchTikTokAweme(rawUrl: string, deadline: number): Promise<any | null> {
+  const tikId = await resolveTikTokId(rawUrl, deadline);
+  if (!tikId) return null;
+
+  const left = deadline - Date.now();
+  if (left < 1000) return null;
+
+  const params = new URLSearchParams({
+    iid: randomNumericId(),
+    device_id: randomNumericId(),
+    version_code: "300904",
+    aweme_id: tikId,
+  });
+
+  try {
+    const res = await fetch(
+      `https://api22-normal-c-alisg.tiktokv.com/aweme/v1/feed/?${params.toString()}`,
+      {
+        method: "OPTIONS",
+        headers: { "User-Agent": UA_MOBILE },
+        signal: AbortSignal.timeout(Math.min(5000, left)),
+      }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    const list = Array.isArray(data?.aweme_list) ? data.aweme_list : null;
+    if (!list || list.length === 0) return null;
+    return list.find((item: { aweme_id?: string }) => item?.aweme_id === tikId) ?? list[0];
+  } catch {
+    return null;
+  }
+}
+
 // ── Main handler ───────────────────────────────────────────────────────────
 export async function GET(req: NextRequest) {
   const user = await getSessionUser(req);
@@ -249,11 +317,7 @@ export async function GET(req: NextRequest) {
 
   try {
     // ── Phase 1: run ALL metadata sources in parallel ─────────────────────
-    const scraperPromise = (async () => {
-      const { default: Tiktok } = await import("tiktok-video-scraper");
-      const result = await Tiktok(url);
-      return Array.isArray(result) ? result[0] : result;
-    })();
+    const scraperPromise = fetchTikTokAweme(url, deadline);
 
     const tikwmPromise = fetch(
       `https://www.tikwm.com/api/?url=${encodeURIComponent(url)}&count=1&cursor=0&web=1&hd=1`,

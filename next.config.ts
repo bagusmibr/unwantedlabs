@@ -2,7 +2,7 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   turbopack: {},
-  serverExternalPackages: ["firebase-admin", "tiktok-video-scraper", "got"],
+  serverExternalPackages: ["firebase-admin"],
   poweredByHeader: false,
   // Sumber mesin dibaca dengan fs saat runtime, jadi berkasnya harus ikut
   // dipaketkan ke fungsi /api/engine. Tanpa baris ini, route-nya jalan di lokal
