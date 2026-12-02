@@ -47,6 +47,7 @@ export default function HomePage() {
   const id = lang === "id";
   const [pricing, setPricing] = useState<PricingShape>(EMPTY_PRICING);
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const [loggedIn, setLoggedIn] = useState(false);
   const { status } = useEngineStatus();
   const site = useSiteContent();
 
@@ -55,6 +56,17 @@ export default function HomePage() {
       .then((r) => r.json())
       .then((d) => { if (d?.ok && d.data) setPricing(d.data); })
       .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/user/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d?.ok) setLoggedIn(true);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
   }, []);
 
   const waNumber = pricing.waNumber || process.env.NEXT_PUBLIC_WA_NUMBER || "6281234567890";
@@ -236,9 +248,19 @@ export default function HomePage() {
 
           <div className={`${styles.heroCta} fx-rise fx-wait-intro`} style={{ animationDelay: "1.05s" }}>
             <Magnetic>
-              <Link href="/register" className={`btn ${styles.ctaPrimary}`} data-cursor={id ? "Mulai" : "Start"}>
+              <Link
+                href={loggedIn ? "/dashboard" : "/register"}
+                className={`btn ${styles.ctaPrimary}`}
+                data-cursor={loggedIn ? "Studio" : id ? "Mulai" : "Start"}
+              >
                 <span className={styles.ctaShine} aria-hidden="true" />
-                {id ? "Mulai Sekarang" : "Get Started"}
+                {loggedIn
+                  ? id
+                    ? "Buka Studio"
+                    : "Open Studio"
+                  : id
+                    ? "Mulai Sekarang"
+                    : "Get Started"}
               </Link>
             </Magnetic>
             <Magnetic>
@@ -460,8 +482,14 @@ export default function HomePage() {
                       <WaIcon />
                       {id ? `Beli ${prod.name}` : `Buy ${prod.name}`}
                     </a>
-                    <Link href="/register" className="btn btn-ghost" style={{ width: "100%", padding: 14 }}>
-                      {id ? "Daftar Dulu" : "Register First"}
+                    <Link href={loggedIn ? "/dashboard" : "/register"} className="btn btn-ghost" style={{ width: "100%", padding: 14 }}>
+                      {loggedIn
+                        ? id
+                          ? "Buka Studio"
+                          : "Open Studio"
+                        : id
+                          ? "Daftar Dulu"
+                          : "Register First"}
                     </Link>
                   </Tilt>
                 </Reveal>
@@ -554,9 +582,19 @@ export default function HomePage() {
           <Reveal className={styles.finaleInner}>
             <p className={styles.finaleKicker}>{id ? "Siap untuk 120fps?" : "Ready for 120fps?"}</p>
             <Magnetic strength={0.25}>
-              <Link href="/register" className={`btn ${styles.ctaPrimary} ${styles.finaleBtn}`} data-cursor={id ? "Daftar" : "Join"}>
+              <Link
+                href={loggedIn ? "/dashboard" : "/register"}
+                className={`btn ${styles.ctaPrimary} ${styles.finaleBtn}`}
+                data-cursor={loggedIn ? "Studio" : id ? "Daftar" : "Join"}
+              >
                 <span className={styles.ctaShine} aria-hidden="true" />
-                {id ? "Buat Akun Gratis" : "Create Free Account"}
+                {loggedIn
+                  ? id
+                    ? "Buka Studio"
+                    : "Open Studio"
+                  : id
+                    ? "Buat Akun Gratis"
+                    : "Create Free Account"}
               </Link>
             </Magnetic>
           </Reveal>

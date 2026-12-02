@@ -305,16 +305,14 @@ export default function AdminPage() {
                     <colgroup>
                       <col className={styles.colUser} />
                       <col className={styles.colStatus} />
-                      <col className={styles.colDate} />
                       <col className={styles.colDevice} />
                       <col className={styles.colAction} />
                     </colgroup>
                     <thead>
                       <tr>
                         <th>Pengguna</th>
-                        <th>Status</th>
-                        <th>Tanggal</th>
-                        <th>Perangkat / IP</th>
+                        <th>Akses</th>
+                        <th>Perangkat</th>
                         <th>Aksi</th>
                       </tr>
                     </thead>
@@ -338,10 +336,14 @@ export default function AdminPage() {
                                     {exempt && <span className={styles.adminTag}>Admin</span>}
                                   </div>
                                   <div className={styles.userEmail} title={u.email}>{u.email}</div>
+                                  <div className={styles.userDates}>
+                                    Gabung {fmtDate(u.createdAt)}
+                                    {u.accessGrantedAt ? ` · Aktif ${fmtDate(u.accessGrantedAt)}` : ""}
+                                  </div>
                                 </div>
                               </div>
                             </td>
-                            <td data-label="Status">
+                            <td data-label="Akses">
                               <div className={styles.statusCol}>
                                 {(["mp4", "analytics"] as const).map((f) => {
                                   const active = (u.access ?? NO_ACCESS)[f];
@@ -358,18 +360,10 @@ export default function AdminPage() {
                                 })}
                               </div>
                             </td>
-                            <td data-label="Tanggal" className={styles.dateCell}>
-                              <div className={styles.dateMain} title={`Bergabung: ${fmtDate(u.createdAt)}`}>
-                                {fmtDate(u.createdAt)}
-                              </div>
-                              <div className={styles.dateSub} title={`Aktif sejak: ${fmtDate(u.accessGrantedAt)}`}>
-                                Aktif: {fmtDate(u.accessGrantedAt)}
-                              </div>
-                            </td>
-                            <td data-label="Perangkat / IP">
+                            <td data-label="Perangkat">
                               {exempt ? (
                                 <div className={styles.deviceCardExempt}>
-                                  <div className={styles.deviceExemptTitle}>Multi-PC · Bebas</div>
+                                  <div className={styles.deviceExemptTitle}>Multi-PC · Admin</div>
                                   <div className={styles.deviceMeta}>
                                     {u.devices && u.devices.length > 0
                                       ? `Terakhir: ${u.devices[0].ip}${u.devices.length > 1 ? ` · ${u.devices.length} PC` : ""}`
@@ -406,7 +400,7 @@ export default function AdminPage() {
                                         title="Komputer berbeda yang ditolak karena kuota penuh"
                                         className={styles.attemptBadge}
                                       >
-                                        ⚠ {u.attemptCount} PC ditolak
+                                        ⚠ {u.attemptCount} ditolak
                                       </span>
                                     </div>
                                   ) : null}

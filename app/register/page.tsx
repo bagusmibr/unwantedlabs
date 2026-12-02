@@ -1,7 +1,8 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { useLang } from "@/lib/lang";
 import { createUserWithEmailAndPassword, updateProfile, sendEmailVerification, signOut } from "firebase/auth";
 import { auth } from "@/lib/firebase";
@@ -10,12 +11,24 @@ import styles from "../login/login.module.css";
 
 export default function RegisterPage() {
   const { lang, setLang } = useLang();
+  const router = useRouter();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/user/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!cancelled && d?.ok) router.replace("/dashboard");
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [router]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault(); setError(""); setSuccess("");

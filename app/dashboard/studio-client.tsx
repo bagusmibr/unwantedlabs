@@ -92,6 +92,7 @@ export default function StudioClient({
   const [burst, setBurst] = useState(0);
   /** Naik setiap kali file dijatuhkan — memicu riak di dropzone. */
   const [ripple, setRipple] = useState(0);
+  const [studioMode, setStudioMode] = useState<"web" | "legacy">("web");
   const fileRef = useRef<HTMLInputElement>(null);
   const termRef = useRef<HTMLDivElement>(null);
 
@@ -467,7 +468,7 @@ export default function StudioClient({
                   ? "Kamu admin — engine tetap dimuat supaya bisa menguji. Pelanggan saat ini melihat studio terkunci."
                   : "You're an admin — the engine still loads so you can test. Customers currently see a locked studio.") : undefined}
               />
-              {engineUnavailable && oldPatcherUrl && (
+              {engineUnavailable && oldPatcherUrl && studioMode === "web" && (
                 <div className={styles.legacyWrapTop}>{renderOldPatcherCard(true)}</div>
               )}
               <div className={styles.statusBar}>
@@ -490,7 +491,43 @@ export default function StudioClient({
 
               {engineError && <div className={styles.pcWarning}>{engineError}</div>}
 
-              <div className={styles.studioLabel}>MP4 Studio</div>
+              {oldPatcherUrl && (
+                <div className={styles.studioTabs} role="tablist" aria-label={id ? "Pilih engine studio" : "Select studio engine"}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={studioMode === "web"}
+                    className={`${styles.studioTab} ${studioMode === "web" ? styles.studioTabActive : ""}`}
+                    onClick={() => setStudioMode("web")}
+                  >
+                    Web Engine
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={studioMode === "legacy"}
+                    className={`${styles.studioTab} ${studioMode === "legacy" ? styles.studioTabActive : ""}`}
+                    onClick={() => setStudioMode("legacy")}
+                  >
+                    <span>Unwanted Old Patcher</span>
+                    <span className={`${styles.studioTabBadge} ${engineUnavailable ? styles.studioTabBadgeHot : ""}`}>
+                      {engineUnavailable
+                        ? id
+                          ? "Disarankan"
+                          : "Recommended"
+                        : id
+                          ? "Cadangan"
+                          : "Backup"}
+                    </span>
+                  </button>
+                </div>
+              )}
+
+              {studioMode === "legacy" && oldPatcherUrl ? (
+                renderOldPatcherCard(engineUnavailable)
+              ) : (
+                <>
+                  <div className={styles.studioLabel}>MP4 Studio</div>
               <h2 className={styles.studioTitle}><SplitText lines={[{ text: "MP4 Patch Engine" }]} stagger={0.025} /></h2>
               <p className={styles.studioDesc}>
                 {id
@@ -633,6 +670,8 @@ export default function StudioClient({
                   </div>
                   {renderOldPatcherCard(false)}
                 </div>
+              )}
+                </>
               )}
             </div>
           )}

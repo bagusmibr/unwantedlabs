@@ -391,6 +391,52 @@
 }
 
 /* ── Grid studio terkunci + cadangan Old Patcher ──────────────────────────── */
+.studioTabs {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 28px;
+}
+.studioTab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0;
+  margin-bottom: -1px;
+  background: none;
+  border: none;
+  border-bottom: 1px solid transparent;
+  font-family: var(--sans);
+  font-size: var(--lbl-size);
+  letter-spacing: var(--lbl-spacing);
+  text-transform: uppercase;
+  color: var(--faint);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--transition), border-color var(--transition);
+}
+.studioTab:hover {
+  color: var(--ink);
+}
+.studioTabActive {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+.studioTabBadge {
+  font-size: 7px;
+  letter-spacing: 0.2em;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  color: var(--mute);
+}
+.studioTabBadgeHot {
+  border-color: color-mix(in srgb, var(--warn) 50%, transparent);
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 10%, transparent);
+}
+
 .lockedGrid {
   display: grid;
   grid-template-columns: 1fr 1.18fr;
